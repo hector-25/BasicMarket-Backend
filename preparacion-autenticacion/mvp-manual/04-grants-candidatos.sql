@@ -1,0 +1,20 @@
+-- NO EJECUTAR. Plantillas comentadas con identificadores simbolicos; no crean cuentas.
+-- Las identidades deben ser distintas y nuevas, sin roles heredados ni privilegios
+-- adicionales. Sustituir identificadores SOLO tras revision y autorizacion humana.
+-- PUBLICO: ningun GRANT, ni EXECUTE ni acceso a tablas; registro sigue cerrado.
+-- APP_LOGIN: candidato de lectura/escritura para login aislado y reconciliacion.
+-- No incluye rotacion completa, logout, registro, verificacion ni mantenimiento.
+-- GRANT SELECT (id, codigo) ON `ESQUEMA_REVISADO`.roles TO 'APP_LOGIN'@'HOST_REVISADO';
+-- GRANT SELECT (id, rol_id, correo_normalizado, habilitado, correo_verificado_en) ON `ESQUEMA_REVISADO`.usuarios TO 'APP_LOGIN'@'HOST_REVISADO';
+-- GRANT SELECT (usuario_id, hash_bcrypt, cambiado_en) ON `ESQUEMA_REVISADO`.credenciales TO 'APP_LOGIN'@'HOST_REVISADO';
+-- GRANT SELECT (id, usuario_id, creada_en, expira_en, revocada_en), INSERT (id, usuario_id, creada_en, expira_en), UPDATE (revocada_en) ON `ESQUEMA_REVISADO`.sesiones TO 'APP_LOGIN'@'HOST_REVISADO';
+-- GRANT SELECT (id, sesion_id, secreto_hash, emitida_en, expira_en, utilizada_en, revocada_en), INSERT (id, sesion_id, secreto_hash, emitida_en, expira_en), UPDATE (revocada_en) ON `ESQUEMA_REVISADO`.renovaciones_sesion TO 'APP_LOGIN'@'HOST_REVISADO';
+-- GRANT SELECT (solicitud_id, ambito, clave_version, clave_hmac, reservada_en, vence_en, estado, confirmada_en), INSERT (solicitud_id, ambito, clave_version, clave_hmac, reservada_en, vence_en, estado, confirmada_en), UPDATE (estado, confirmada_en) ON `ESQUEMA_REVISADO`.intentos_autenticacion TO 'APP_LOGIN'@'HOST_REVISADO';
+-- GRANT SELECT (ambito, clave_version, clave_hmac, actualizada_en), INSERT (ambito, clave_version, clave_hmac, actualizada_en), UPDATE (actualizada_en) ON `ESQUEMA_REVISADO`.intentos_coordinacion TO 'APP_LOGIN'@'HOST_REVISADO';
+-- GRANT SELECT (sujeto_usuario_id, accion, resultado, correlacion_id), INSERT (actor_usuario_id, sujeto_usuario_id, accion, resultado, motivo, correlacion_id, ocurrido_en) ON `ESQUEMA_REVISADO`.auditoria_autenticacion TO 'APP_LOGIN'@'HOST_REVISADO';
+-- BLOQUEO: SELECT FOR UPDATE en usuarios/roles/credenciales/auditoria puede exigir
+-- privilegio adicional de escritura o bloqueo. No concedemos UPDATE de identidad
+-- como solucion: permitiria alterar datos sensibles. Determinar alternativa y
+-- probar permisos reales antes de declarar el conjunto suficiente o minimo.
+-- Ningun DELETE, DDL, GRANT OPTION, alta de usuarios ni modificacion de rol.
+-- Roles, PROXY y grants globales heredados pueden anular estas restricciones.

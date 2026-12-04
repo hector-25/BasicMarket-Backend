@@ -1,0 +1,1421 @@
+{
+  "estado": "candidato_estructurado_fuente_no_autorizado",
+  "autorizado": false,
+  "advertencia": "Declaraciones fuente, no metadatos observados MySQL; defaults ausentes y cotejamientos heredados no se infieren. Requiere revisión independiente y ensayo real autorizado.",
+  "sha256_fuentes": {
+    "000-registro.sql": "d5d6d4818a1fe9cf9782b4b9f337bb1ead596b585a665c9547d2d9d763175b22",
+    "001-esquema.sql": "663b06ec49eeddae3e28b2b4df8d105ee239b43da6b6a0a2154eec9040a68f82",
+    "002-roles.sql": "3e94812c9c0a6b85f62f8fa575bb10b12acaea271b06d80d13022550922534b3"
+  },
+  "tablas": {
+    "versiones_esquema": {
+      "migracion": "000",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "version",
+          "tipo_fuente": "VARCHAR(32)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": "ascii",
+          "cotejamiento_declarado": "ascii_bin",
+          "sql_fuente": "version VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
+        },
+        {
+          "nombre": "estado",
+          "tipo_fuente": "ENUM('en_progreso','aplicada','fallida')",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "estado ENUM('en_progreso','aplicada','fallida') NOT NULL"
+        },
+        {
+          "nombre": "checksum_sha256",
+          "tipo_fuente": "CHAR(64)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": "ascii",
+          "cotejamiento_declarado": "ascii_bin",
+          "sql_fuente": "checksum_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
+        },
+        {
+          "nombre": "iniciada_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "iniciada_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "finalizada_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "finalizada_en DATETIME(6) NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "version"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (version)"
+        }
+      ],
+      "checks": [
+        {
+          "nombre": "ck_version_checksum",
+          "expresion_fuente": "REGEXP_LIKE(checksum_sha256, '^[0-9a-fA-F]{64}$', 'c')",
+          "sql_fuente": "CONSTRAINT ck_version_checksum CHECK (REGEXP_LIKE(checksum_sha256, '^[0-9a-fA-F]{64}$', 'c'))"
+        },
+        {
+          "nombre": "ck_version_fechas",
+          "expresion_fuente": "finalizada_en IS NULL OR finalizada_en >= iniciada_en",
+          "sql_fuente": "CONSTRAINT ck_version_fechas CHECK (finalizada_en IS NULL OR finalizada_en >= iniciada_en)"
+        },
+        {
+          "nombre": "ck_version_estado",
+          "expresion_fuente": " (estado = 'en_progreso' AND finalizada_en IS NULL) OR (estado IN ('aplicada', 'fallida') AND finalizada_en IS NOT NULL) ",
+          "sql_fuente": "CONSTRAINT ck_version_estado CHECK (\n    (estado = 'en_progreso' AND finalizada_en IS NULL) OR\n    (estado IN ('aplicada', 'fallida') AND finalizada_en IS NOT NULL)\n  )"
+        }
+      ],
+      "foraneas": []
+    },
+    "roles": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "SMALLINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": true,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT"
+        },
+        {
+          "nombre": "codigo",
+          "tipo_fuente": "VARCHAR(32)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": "ascii",
+          "cotejamiento_declarado": "ascii_bin",
+          "sql_fuente": "codigo VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "uq_roles_codigo",
+          "tipo": "UNIQUE",
+          "columnas": [
+            "codigo"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "UNIQUE KEY uq_roles_codigo (codigo)"
+        }
+      ],
+      "checks": [],
+      "foraneas": []
+    },
+    "usuarios": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": true,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT"
+        },
+        {
+          "nombre": "rol_id",
+          "tipo_fuente": "SMALLINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "rol_id SMALLINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "nombre",
+          "tipo_fuente": "VARCHAR(100)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "nombre VARCHAR(100) NOT NULL"
+        },
+        {
+          "nombre": "apellido",
+          "tipo_fuente": "VARCHAR(100)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "apellido VARCHAR(100) NOT NULL"
+        },
+        {
+          "nombre": "correo_normalizado",
+          "tipo_fuente": "VARCHAR(254)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "correo_normalizado VARCHAR(254) NOT NULL"
+        },
+        {
+          "nombre": "telefono",
+          "tipo_fuente": "VARCHAR(32)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "telefono VARCHAR(32) NOT NULL"
+        },
+        {
+          "nombre": "correo_verificado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "correo_verificado_en DATETIME(6) NULL"
+        },
+        {
+          "nombre": "habilitado",
+          "tipo_fuente": "BOOLEAN",
+          "nullable": false,
+          "default_declarado": "TRUE",
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "habilitado BOOLEAN NOT NULL DEFAULT TRUE"
+        },
+        {
+          "nombre": "creado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "creado_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "actualizado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "actualizado_en DATETIME(6) NOT NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "uq_usuarios_correo",
+          "tipo": "UNIQUE",
+          "columnas": [
+            "correo_normalizado"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "UNIQUE KEY uq_usuarios_correo (correo_normalizado)"
+        },
+        {
+          "nombre": "ix_usuarios_rol",
+          "tipo": "KEY",
+          "columnas": [
+            "rol_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_usuarios_rol (rol_id)"
+        }
+      ],
+      "checks": [
+        {
+          "nombre": "ck_usuario_habilitado",
+          "expresion_fuente": "habilitado IN (0, 1)",
+          "sql_fuente": "CONSTRAINT ck_usuario_habilitado CHECK (habilitado IN (0, 1))"
+        },
+        {
+          "nombre": "ck_usuario_fechas",
+          "expresion_fuente": "actualizado_en >= creado_en",
+          "sql_fuente": "CONSTRAINT ck_usuario_fechas CHECK (actualizado_en >= creado_en)"
+        },
+        {
+          "nombre": "ck_usuario_verificado",
+          "expresion_fuente": "correo_verificado_en IS NULL OR correo_verificado_en >= creado_en",
+          "sql_fuente": "CONSTRAINT ck_usuario_verificado CHECK (correo_verificado_en IS NULL OR correo_verificado_en >= creado_en)"
+        }
+      ],
+      "foraneas": [
+        {
+          "nombre": "fk_usuario_rol",
+          "columnas": [
+            "rol_id"
+          ],
+          "tabla_referenciada": "roles",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_usuario_rol FOREIGN KEY (rol_id) REFERENCES roles(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "credenciales": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "usuario_id BIGINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "hash_bcrypt",
+          "tipo_fuente": "VARCHAR(60)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": "ascii",
+          "cotejamiento_declarado": "ascii_bin",
+          "sql_fuente": "hash_bcrypt VARCHAR(60) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
+        },
+        {
+          "nombre": "cambiado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "cambiado_en DATETIME(6) NOT NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "usuario_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (usuario_id)"
+        }
+      ],
+      "checks": [],
+      "foraneas": [
+        {
+          "nombre": "fk_credencial_usuario",
+          "columnas": [
+            "usuario_id"
+          ],
+          "tabla_referenciada": "usuarios",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_credencial_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "verificaciones_email": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": true,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT"
+        },
+        {
+          "nombre": "usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "usuario_id BIGINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "codigo_hmac",
+          "tipo_fuente": "BINARY(32)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "codigo_hmac BINARY(32) NOT NULL"
+        },
+        {
+          "nombre": "clave_hmac_version",
+          "tipo_fuente": "SMALLINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "clave_hmac_version SMALLINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "intentos_fallidos",
+          "tipo_fuente": "TINYINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": "0",
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "intentos_fallidos TINYINT UNSIGNED NOT NULL DEFAULT 0"
+        },
+        {
+          "nombre": "creado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "creado_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "expira_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "expira_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "consumido_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "consumido_en DATETIME(6) NULL"
+        },
+        {
+          "nombre": "invalidado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "invalidado_en DATETIME(6) NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "uq_verificacion_id_usuario",
+          "tipo": "UNIQUE",
+          "columnas": [
+            "id",
+            "usuario_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "UNIQUE KEY uq_verificacion_id_usuario (id, usuario_id)"
+        },
+        {
+          "nombre": "ix_verificacion_usuario_fecha",
+          "tipo": "KEY",
+          "columnas": [
+            "usuario_id",
+            "creado_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_verificacion_usuario_fecha (usuario_id, creado_en)"
+        },
+        {
+          "nombre": "ix_verificacion_expira",
+          "tipo": "KEY",
+          "columnas": [
+            "expira_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_verificacion_expira (expira_en)"
+        }
+      ],
+      "checks": [
+        {
+          "nombre": "ck_verificacion_intentos",
+          "expresion_fuente": "intentos_fallidos <= 5",
+          "sql_fuente": "CONSTRAINT ck_verificacion_intentos CHECK (intentos_fallidos <= 5)"
+        },
+        {
+          "nombre": "ck_verificacion_vigencia",
+          "expresion_fuente": "expira_en > creado_en AND expira_en <= TIMESTAMPADD(MINUTE, 15, creado_en)",
+          "sql_fuente": "CONSTRAINT ck_verificacion_vigencia CHECK (expira_en > creado_en AND expira_en <= TIMESTAMPADD(MINUTE, 15, creado_en))"
+        },
+        {
+          "nombre": "ck_verificacion_consumo",
+          "expresion_fuente": "consumido_en IS NULL OR (consumido_en >= creado_en AND consumido_en < expira_en)",
+          "sql_fuente": "CONSTRAINT ck_verificacion_consumo CHECK (consumido_en IS NULL OR (consumido_en >= creado_en AND consumido_en < expira_en))"
+        },
+        {
+          "nombre": "ck_verificacion_invalidacion",
+          "expresion_fuente": "invalidado_en IS NULL OR invalidado_en >= creado_en",
+          "sql_fuente": "CONSTRAINT ck_verificacion_invalidacion CHECK (invalidado_en IS NULL OR invalidado_en >= creado_en)"
+        },
+        {
+          "nombre": "ck_verificacion_estado",
+          "expresion_fuente": "consumido_en IS NULL OR invalidado_en IS NULL",
+          "sql_fuente": "CONSTRAINT ck_verificacion_estado CHECK (consumido_en IS NULL OR invalidado_en IS NULL)"
+        }
+      ],
+      "foraneas": [
+        {
+          "nombre": "fk_verificacion_usuario",
+          "columnas": [
+            "usuario_id"
+          ],
+          "tabla_referenciada": "usuarios",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_verificacion_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "envios_verificacion": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": true,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT"
+        },
+        {
+          "nombre": "usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "usuario_id BIGINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "verificacion_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "verificacion_id BIGINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "solicitado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "solicitado_en DATETIME(6) NOT NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "uq_envio_verificacion",
+          "tipo": "UNIQUE",
+          "columnas": [
+            "verificacion_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "UNIQUE KEY uq_envio_verificacion (verificacion_id)"
+        },
+        {
+          "nombre": "ix_envios_usuario_fecha",
+          "tipo": "KEY",
+          "columnas": [
+            "usuario_id",
+            "solicitado_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_envios_usuario_fecha (usuario_id, solicitado_en)"
+        },
+        {
+          "nombre": "ix_envios_verificacion_usuario",
+          "tipo": "KEY",
+          "columnas": [
+            "verificacion_id",
+            "usuario_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_envios_verificacion_usuario (verificacion_id, usuario_id)"
+        }
+      ],
+      "checks": [],
+      "foraneas": [
+        {
+          "nombre": "fk_envio_verificacion_usuario",
+          "columnas": [
+            "verificacion_id",
+            "usuario_id"
+          ],
+          "tabla_referenciada": "verificaciones_email",
+          "columnas_referenciadas": [
+            "id",
+            "usuario_id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_envio_verificacion_usuario FOREIGN KEY (verificacion_id, usuario_id)\n    REFERENCES verificaciones_email(id, usuario_id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "sesiones": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BINARY(16)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BINARY(16) NOT NULL"
+        },
+        {
+          "nombre": "usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "usuario_id BIGINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "creada_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "creada_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "expira_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "expira_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "revocada_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "revocada_en DATETIME(6) NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "ix_sesion_usuario",
+          "tipo": "KEY",
+          "columnas": [
+            "usuario_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_sesion_usuario (usuario_id)"
+        },
+        {
+          "nombre": "ix_sesion_expira",
+          "tipo": "KEY",
+          "columnas": [
+            "expira_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_sesion_expira (expira_en)"
+        }
+      ],
+      "checks": [
+        {
+          "nombre": "ck_sesion_vigencia",
+          "expresion_fuente": "expira_en > creada_en AND expira_en <= TIMESTAMPADD(HOUR, 8, creada_en)",
+          "sql_fuente": "CONSTRAINT ck_sesion_vigencia CHECK (expira_en > creada_en AND expira_en <= TIMESTAMPADD(HOUR, 8, creada_en))"
+        },
+        {
+          "nombre": "ck_sesion_revocacion",
+          "expresion_fuente": "revocada_en IS NULL OR revocada_en >= creada_en",
+          "sql_fuente": "CONSTRAINT ck_sesion_revocacion CHECK (revocada_en IS NULL OR revocada_en >= creada_en)"
+        }
+      ],
+      "foraneas": [
+        {
+          "nombre": "fk_sesion_usuario",
+          "columnas": [
+            "usuario_id"
+          ],
+          "tabla_referenciada": "usuarios",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_sesion_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "renovaciones_sesion": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BINARY(16)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BINARY(16) NOT NULL"
+        },
+        {
+          "nombre": "sesion_id",
+          "tipo_fuente": "BINARY(16)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "sesion_id BINARY(16) NOT NULL"
+        },
+        {
+          "nombre": "secreto_hash",
+          "tipo_fuente": "BINARY(32)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "secreto_hash BINARY(32) NOT NULL"
+        },
+        {
+          "nombre": "emitida_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "emitida_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "expira_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "expira_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "utilizada_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "utilizada_en DATETIME(6) NULL"
+        },
+        {
+          "nombre": "revocada_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "revocada_en DATETIME(6) NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "uq_renovacion_hash",
+          "tipo": "UNIQUE",
+          "columnas": [
+            "secreto_hash"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "UNIQUE KEY uq_renovacion_hash (secreto_hash)"
+        },
+        {
+          "nombre": "ix_renovacion_sesion",
+          "tipo": "KEY",
+          "columnas": [
+            "sesion_id",
+            "emitida_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_renovacion_sesion (sesion_id, emitida_en)"
+        },
+        {
+          "nombre": "ix_renovacion_expira",
+          "tipo": "KEY",
+          "columnas": [
+            "expira_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_renovacion_expira (expira_en)"
+        }
+      ],
+      "checks": [
+        {
+          "nombre": "ck_renovacion_vigencia",
+          "expresion_fuente": "expira_en > emitida_en",
+          "sql_fuente": "CONSTRAINT ck_renovacion_vigencia CHECK (expira_en > emitida_en)"
+        },
+        {
+          "nombre": "ck_renovacion_uso",
+          "expresion_fuente": "utilizada_en IS NULL OR utilizada_en >= emitida_en",
+          "sql_fuente": "CONSTRAINT ck_renovacion_uso CHECK (utilizada_en IS NULL OR utilizada_en >= emitida_en)"
+        },
+        {
+          "nombre": "ck_renovacion_revocacion",
+          "expresion_fuente": "revocada_en IS NULL OR revocada_en >= emitida_en",
+          "sql_fuente": "CONSTRAINT ck_renovacion_revocacion CHECK (revocada_en IS NULL OR revocada_en >= emitida_en)"
+        },
+        {
+          "nombre": "ck_renovacion_uso_vigente",
+          "expresion_fuente": "utilizada_en IS NULL OR utilizada_en < expira_en",
+          "sql_fuente": "CONSTRAINT ck_renovacion_uso_vigente CHECK (utilizada_en IS NULL OR utilizada_en < expira_en)"
+        }
+      ],
+      "foraneas": [
+        {
+          "nombre": "fk_renovacion_sesion",
+          "columnas": [
+            "sesion_id"
+          ],
+          "tabla_referenciada": "sesiones",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_renovacion_sesion FOREIGN KEY (sesion_id) REFERENCES sesiones(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "recuperaciones_contrasena": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BINARY(16)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BINARY(16) NOT NULL"
+        },
+        {
+          "nombre": "usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "usuario_id BIGINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "secreto_hmac",
+          "tipo_fuente": "BINARY(32)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "secreto_hmac BINARY(32) NOT NULL"
+        },
+        {
+          "nombre": "clave_hmac_version",
+          "tipo_fuente": "SMALLINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "clave_hmac_version SMALLINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "intentos_fallidos",
+          "tipo_fuente": "TINYINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": "0",
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "intentos_fallidos TINYINT UNSIGNED NOT NULL DEFAULT 0"
+        },
+        {
+          "nombre": "creado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "creado_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "expira_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "expira_en DATETIME(6) NOT NULL"
+        },
+        {
+          "nombre": "consumido_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "consumido_en DATETIME(6) NULL"
+        },
+        {
+          "nombre": "invalidado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "invalidado_en DATETIME(6) NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "uq_recuperacion_id_usuario",
+          "tipo": "UNIQUE",
+          "columnas": [
+            "id",
+            "usuario_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "UNIQUE KEY uq_recuperacion_id_usuario (id, usuario_id)"
+        },
+        {
+          "nombre": "ix_recuperacion_usuario",
+          "tipo": "KEY",
+          "columnas": [
+            "usuario_id",
+            "creado_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_recuperacion_usuario (usuario_id, creado_en)"
+        },
+        {
+          "nombre": "ix_recuperacion_expira",
+          "tipo": "KEY",
+          "columnas": [
+            "expira_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_recuperacion_expira (expira_en)"
+        }
+      ],
+      "checks": [
+        {
+          "nombre": "ck_recuperacion_intentos",
+          "expresion_fuente": "intentos_fallidos <= 5",
+          "sql_fuente": "CONSTRAINT ck_recuperacion_intentos CHECK (intentos_fallidos <= 5)"
+        },
+        {
+          "nombre": "ck_recuperacion_vigencia",
+          "expresion_fuente": "expira_en > creado_en AND expira_en <= TIMESTAMPADD(MINUTE, 15, creado_en)",
+          "sql_fuente": "CONSTRAINT ck_recuperacion_vigencia CHECK (expira_en > creado_en AND expira_en <= TIMESTAMPADD(MINUTE, 15, creado_en))"
+        },
+        {
+          "nombre": "ck_recuperacion_consumo",
+          "expresion_fuente": "consumido_en IS NULL OR (consumido_en >= creado_en AND consumido_en < expira_en)",
+          "sql_fuente": "CONSTRAINT ck_recuperacion_consumo CHECK (consumido_en IS NULL OR (consumido_en >= creado_en AND consumido_en < expira_en))"
+        },
+        {
+          "nombre": "ck_recuperacion_invalidacion",
+          "expresion_fuente": "invalidado_en IS NULL OR invalidado_en >= creado_en",
+          "sql_fuente": "CONSTRAINT ck_recuperacion_invalidacion CHECK (invalidado_en IS NULL OR invalidado_en >= creado_en)"
+        },
+        {
+          "nombre": "ck_recuperacion_estado",
+          "expresion_fuente": "consumido_en IS NULL OR invalidado_en IS NULL",
+          "sql_fuente": "CONSTRAINT ck_recuperacion_estado CHECK (consumido_en IS NULL OR invalidado_en IS NULL)"
+        }
+      ],
+      "foraneas": [
+        {
+          "nombre": "fk_recuperacion_usuario",
+          "columnas": [
+            "usuario_id"
+          ],
+          "tabla_referenciada": "usuarios",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_recuperacion_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "envios_recuperacion": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": true,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT"
+        },
+        {
+          "nombre": "usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "usuario_id BIGINT UNSIGNED NOT NULL"
+        },
+        {
+          "nombre": "recuperacion_id",
+          "tipo_fuente": "BINARY(16)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "recuperacion_id BINARY(16) NOT NULL"
+        },
+        {
+          "nombre": "solicitado_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "solicitado_en DATETIME(6) NOT NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "uq_envio_recuperacion",
+          "tipo": "UNIQUE",
+          "columnas": [
+            "recuperacion_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "UNIQUE KEY uq_envio_recuperacion (recuperacion_id)"
+        },
+        {
+          "nombre": "ix_envios_recuperacion_usuario_fecha",
+          "tipo": "KEY",
+          "columnas": [
+            "usuario_id",
+            "solicitado_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_envios_recuperacion_usuario_fecha (usuario_id, solicitado_en)"
+        },
+        {
+          "nombre": "ix_envios_recuperacion_id_usuario",
+          "tipo": "KEY",
+          "columnas": [
+            "recuperacion_id",
+            "usuario_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_envios_recuperacion_id_usuario (recuperacion_id, usuario_id)"
+        }
+      ],
+      "checks": [],
+      "foraneas": [
+        {
+          "nombre": "fk_envio_recuperacion_usuario",
+          "columnas": [
+            "recuperacion_id",
+            "usuario_id"
+          ],
+          "tabla_referenciada": "recuperaciones_contrasena",
+          "columnas_referenciadas": [
+            "id",
+            "usuario_id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_envio_recuperacion_usuario FOREIGN KEY (recuperacion_id, usuario_id)\n    REFERENCES recuperaciones_contrasena(id, usuario_id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    },
+    "auditoria_autenticacion": {
+      "migracion": "001",
+      "motor": "InnoDB",
+      "cotejamiento": {
+        "declarado": null,
+        "origen": "heredado_del_esquema"
+      },
+      "columnas": [
+        {
+          "nombre": "id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": true,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT"
+        },
+        {
+          "nombre": "actor_usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "actor_usuario_id BIGINT UNSIGNED NULL"
+        },
+        {
+          "nombre": "sujeto_usuario_id",
+          "tipo_fuente": "BIGINT UNSIGNED",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "sujeto_usuario_id BIGINT UNSIGNED NULL"
+        },
+        {
+          "nombre": "accion",
+          "tipo_fuente": "VARCHAR(64)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": "ascii",
+          "cotejamiento_declarado": "ascii_bin",
+          "sql_fuente": "accion VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
+        },
+        {
+          "nombre": "resultado",
+          "tipo_fuente": "VARCHAR(32)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": "ascii",
+          "cotejamiento_declarado": "ascii_bin",
+          "sql_fuente": "resultado VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL"
+        },
+        {
+          "nombre": "motivo",
+          "tipo_fuente": "VARCHAR(255)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "motivo VARCHAR(255) NULL"
+        },
+        {
+          "nombre": "correlacion_id",
+          "tipo_fuente": "BINARY(16)",
+          "nullable": true,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "correlacion_id BINARY(16) NULL"
+        },
+        {
+          "nombre": "ocurrido_en",
+          "tipo_fuente": "DATETIME(6)",
+          "nullable": false,
+          "default_declarado": null,
+          "auto_increment": false,
+          "charset_declarado": null,
+          "cotejamiento_declarado": null,
+          "sql_fuente": "ocurrido_en DATETIME(6) NOT NULL"
+        }
+      ],
+      "indices": [
+        {
+          "nombre": "PRIMARY",
+          "tipo": "PRIMARY",
+          "columnas": [
+            "id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "PRIMARY KEY (id)"
+        },
+        {
+          "nombre": "ix_auditoria_actor_fecha",
+          "tipo": "KEY",
+          "columnas": [
+            "actor_usuario_id",
+            "ocurrido_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_auditoria_actor_fecha (actor_usuario_id, ocurrido_en)"
+        },
+        {
+          "nombre": "ix_auditoria_sujeto_fecha",
+          "tipo": "KEY",
+          "columnas": [
+            "sujeto_usuario_id",
+            "ocurrido_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_auditoria_sujeto_fecha (sujeto_usuario_id, ocurrido_en)"
+        },
+        {
+          "nombre": "ix_auditoria_fecha",
+          "tipo": "KEY",
+          "columnas": [
+            "ocurrido_en"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_auditoria_fecha (ocurrido_en)"
+        },
+        {
+          "nombre": "ix_auditoria_correlacion",
+          "tipo": "KEY",
+          "columnas": [
+            "correlacion_id"
+          ],
+          "orden_fuente": "no_especificado",
+          "sql_fuente": "KEY ix_auditoria_correlacion (correlacion_id)"
+        }
+      ],
+      "checks": [],
+      "foraneas": [
+        {
+          "nombre": "fk_auditoria_actor",
+          "columnas": [
+            "actor_usuario_id"
+          ],
+          "tabla_referenciada": "usuarios",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_auditoria_actor FOREIGN KEY (actor_usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        },
+        {
+          "nombre": "fk_auditoria_sujeto",
+          "columnas": [
+            "sujeto_usuario_id"
+          ],
+          "tabla_referenciada": "usuarios",
+          "columnas_referenciadas": [
+            "id"
+          ],
+          "on_delete": "RESTRICT",
+          "on_update": "RESTRICT",
+          "sql_fuente": "CONSTRAINT fk_auditoria_sujeto FOREIGN KEY (sujeto_usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT"
+        }
+      ]
+    }
+  },
+  "roles": {
+    "columna": "codigo",
+    "valores": [
+      "cliente",
+      "cajero",
+      "repartidor",
+      "administrador"
+    ],
+    "sql_fuente": "INSERT INTO roles (codigo) VALUES ('cliente'), ('cajero'), ('repartidor'), ('administrador');"
+  }
+}

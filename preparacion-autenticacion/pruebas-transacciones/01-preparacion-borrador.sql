@@ -1,0 +1,13 @@
+-- NO EJECUTAR. Solo propuesta; aprobación de diseño no autoriza ejecución.
+-- DETENER si el destino, instancia, identidad, esquema nuevo, permisos o plan no están aprobados.
+-- Nunca emplear base de test, definitiva, de permisos ni datos reales.
+-- Crear esquema no crea una instancia aislada; PT08/PT13 requieren instancia desechable.
+-- CREATE DATABASE basicmarket_ensayo_transacciones_rf01;
+-- CREATE TABLE basicmarket_ensayo_transacciones_rf01.marcadores (
+--   id INT NOT NULL PRIMARY KEY,
+--   valor INT NOT NULL
+-- ) ENGINE=InnoDB;
+-- INSERT INTO basicmarket_ensayo_transacciones_rf01.marcadores (id, valor) VALUES (1, 0);
+-- La preparación es persistente: CREATE y el INSERT no se revierten con un ROLLBACK posterior.
+-- No hay IF NOT EXISTS: una colisión requiere detener y revisión humana, no sobrescribir.
+-- Ningún procedimiento, cuenta, permiso, migración o limpieza se define aquí.

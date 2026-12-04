@@ -1,0 +1,8 @@
+-- NO EJECUTAR SIN REVISIÓN Y AUTORIZACIÓN. Cuenta exclusiva de Pedidos.
+-- Requiere 008 y 009 aplicados y verificados (columnas, trigger, función y vista).
+-- Las columnas nuevas quedan cubiertas por los GRANT de tabla de 006; el
+-- trigger se ejecuta con los privilegios de su definer.
+-- Quitar "-- " de cada línea solo al aplicar.
+-- GRANT SELECT ON basicmarket_pedidos_mvp.vista_guardia_cobro TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT EXECUTE ON FUNCTION basicmarket_pedidos_mvp.fn_guardia_cobro_activa TO 'bm_pedidos_app'@'127.0.0.1';
+-- No conceder TRIGGER, DDL ni acceso a bases de otros servicios.

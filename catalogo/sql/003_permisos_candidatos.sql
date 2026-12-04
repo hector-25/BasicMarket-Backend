@@ -1,0 +1,12 @@
+-- Propuesta, NO ejecutable tal cual: revisar con el DBA antes de aplicar.
+-- Cuenta y host unificados: bm_catalogo_app@127.0.0.1 (real en la instalación
+-- local, verificado en la etapa 1). Sustituir el usuario si cambia.
+-- Quitar "-- " de cada línea solo en el paso autorizado de permisos.
+-- GRANT SELECT (id,nombre,activa), INSERT (nombre,activa), UPDATE (nombre,activa) ON basicmarket_catalogo_mvp.categorias TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT (id,codigo,nombre,descripcion,categoria_id,precio,imagen_url,stock_minimo,activo), INSERT (codigo,nombre,descripcion,categoria_id,precio,imagen_url,stock_minimo,activo), UPDATE (nombre,descripcion,categoria_id,precio,imagen_url,stock_minimo,activo) ON basicmarket_catalogo_mvp.productos TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT (producto_id,disponible,reservado), INSERT (producto_id,disponible,reservado), UPDATE (disponible) ON basicmarket_catalogo_mvp.inventario TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT (id,producto_id,tipo,cantidad,motivo,actor_id,fecha), INSERT (producto_id,tipo,cantidad,motivo,actor_id,anterior,posterior) ON basicmarket_catalogo_mvp.movimientos TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT INSERT (actor_id,accion,entidad,entidad_id,antes,despues,motivo) ON basicmarket_catalogo_mvp.auditoria TO 'bm_catalogo_app'@'127.0.0.1';
+-- Sin permisos sobre favoritos: el servicio no dispone de funcionalidad de clientes.
+-- SELECT ... FOR UPDATE: verificar privilegios requeridos en la versión MySQL
+-- concreta y con esta cuenta; no ampliar privilegios sin revisión y aprobación.

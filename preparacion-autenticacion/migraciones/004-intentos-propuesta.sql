@@ -1,0 +1,232 @@
+-- BORRADOR NO EJECUTAR: diseño conceptual, no migración aprobada.
+-- Fuera de FILES; el ejecutor y 003 permanecen bloqueados. No contiene SQL ejecutable.
+-- Conservar las diez tablas de 001. Se proponen dos tablas adicionales, nombres
+-- provisionales intentos_autenticacion e intentos_coordinacion, sujetos a aprobación.
+--
+-- intentos_autenticacion: id lógico de solicitud, ámbito correo/IP, HMAC binario,
+-- versión HMAC, reserva_utc, vence_utc, estado (pendiente/fallido/exito),
+-- confirmada_utc. TTL inicial aprobado: 30 segundos. Índices por ámbito, versión, HMAC y tiempo; unicidad de
+-- (id, ámbito). Una solicitud crea DOS filas, una por ámbito, sin datos en claro.
+-- intentos_coordinacion: ámbito, versión y HMAC, clave única para serialización.
+-- Añadir restricciones de estados/fechas y tablas con InnoDB tras revisión.
+--
+-- Reserva en transacción: derivar HMAC de correo normalizado y de IP canónica
+-- para TODAS las versiones activas; crear y bloquear sus filas de coordinación
+-- en orden total idéntico (ámbito, versión, bytes HMAC), sin omitir versiones.
+-- Contar, por ámbito y en la ventana móvil (ahora-15 min, ahora], los fallos y
+-- reservas pendientes vigentes de TODAS las versiones, sin duplicar solicitudes.
+-- Si correo >=5 o IP >=30, rechazar; si no, insertar ambas reservas bajo UNA
+-- versión activa y confirmar juntas. Reloj UTC autoritativo, aislamiento y lecturas
+-- actuales con bloqueo deben especificarse y probarse en MySQL; retry acotado ante
+-- deadlock, no reintentar a ciegas tras COMMIT incierto: fallar cerrado.
+--
+-- Confirmar ambas filas en una transacción coordinada: actualizar condicionalmente
+-- solo pendiente y vence_utc > ahora, comprobar exactamente dos filas y confirmar
+-- como fallido o éxito antes de emitir sesión. Si venció, faltó una fila o hay fallo,
+-- ROLLBACK y negar autenticación, nunca aceptar resultado tardío. La caducidad de
+-- una reserva huérfana libera capacidad sin registrar éxito; recuperación y TTL
+-- acotado deben aprobarse. Fallos cuentan 15 min desde confirmación; éxitos no
+-- borran fallos previos. La reserva no sustituye límite global de carga ni evita DoS.
+--
+-- Rotación: despliegue coordinado por etapas: todas las instancias conocen antigua
+-- y nueva ANTES de cambiar escritura; todas bloquean ambas y suman ambas. Conservar
+-- clave antigua al menos hasta vencer ventana, reservas y tolerancia; verificar que
+-- no quedan solicitudes pertinentes. Si falta una versión, no atender login. Si la
+-- clave anterior se compromete, bloquear el servicio hasta una transición segura,
+-- nunca reiniciar contadores silenciosamente. HMAC con separación por ámbito.
+--
+-- Purga: rutinas candidatas comentadas, con retención de
+-- 24 horas después del fin de vigencia; detalles en matriz-permisos.md. Ningún
+-- mantenimiento tiene DELETE directo. Sintaxis SQL definitiva pendiente de revisión;
+-- no usar sintaxis obsoleta. No existe 005 aprobado ni archivo de rutina autorizado.
+--
+-- DDL PROPUESTO, COMENTADO; no garantiza seguridad ni tiene autorización de uso:
+-- CREATE TABLE intentos_autenticacion (
+--   solicitud_id BINARY(16) NOT NULL,
+--   ambito VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+--   clave_version SMALLINT UNSIGNED NOT NULL,
+--   clave_hmac BINARY(32) NOT NULL,
+--   reservada_en DATETIME(6) NOT NULL,
+--   vence_en DATETIME(6) NOT NULL,
+--   estado VARCHAR(9) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+--   confirmada_en DATETIME(6) NULL,
+--   PRIMARY KEY (solicitud_id, ambito),
+--   KEY ix_intento_ventana (ambito, clave_version, clave_hmac, estado, confirmada_en),
+--   KEY ix_intento_reservas (ambito, clave_version, clave_hmac, estado, vence_en),
+--   KEY ix_intento_purga (confirmada_en, vence_en),
+--   CONSTRAINT ck_intento_ambito CHECK (ambito IN ('correo', 'ip')),
+--   CONSTRAINT ck_intento_version CHECK (clave_version > 0),
+--   CONSTRAINT ck_intento_estado CHECK (estado IN ('pendiente', 'fallido', 'exito')),
+--   CONSTRAINT ck_intento_ttl CHECK (vence_en > reservada_en AND vence_en <= TIMESTAMPADD(SECOND, 30, reservada_en)),
+--   CONSTRAINT ck_intento_final CHECK ((estado = 'pendiente' AND confirmada_en IS NULL) OR
+--     (estado IN ('fallido', 'exito') AND confirmada_en IS NOT NULL AND confirmada_en >= reservada_en AND confirmada_en < vence_en))
+-- ) ENGINE=InnoDB;
+-- CREATE TABLE intentos_coordinacion (
+--   ambito VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+--   clave_version SMALLINT UNSIGNED NOT NULL,
+--   clave_hmac BINARY(32) NOT NULL,
+--   actualizada_en DATETIME(6) NOT NULL,
+--   PRIMARY KEY (ambito, clave_version, clave_hmac),
+--   KEY ix_coordinacion_purga (actualizada_en),
+--   CONSTRAINT ck_coordinacion_ambito CHECK (ambito IN ('correo', 'ip')),
+--   CONSTRAINT ck_coordinacion_version CHECK (clave_version > 0)
+-- ) ENGINE=InnoDB;
+-- CHECK no fuerza exactamente dos filas ni sustituye controles transaccionales.
+--
+-- PROPUESTA DE IRREVERSIBILIDAD, SIN EJECUTAR Y SIN GARANTÍA ACTUAL:
+-- El trigger siguiente es un bosquejo sujeto a revisión de sintaxis, privilegios,
+-- despliegue, réplicas, purga y pruebas en MySQL. No impide INSERT directo de
+-- estados terminales ni operaciones parciales con credencial comprometida.
+-- CREATE TRIGGER bu_intentos_irreversibles BEFORE UPDATE ON intentos_autenticacion
+-- FOR EACH ROW
+-- BEGIN
+--   IF NOT (NEW.solicitud_id <=> OLD.solicitud_id) OR NOT (NEW.ambito <=> OLD.ambito)
+--      OR NOT (NEW.clave_version <=> OLD.clave_version) OR NOT (NEW.clave_hmac <=> OLD.clave_hmac)
+--      OR NOT (NEW.reservada_en <=> OLD.reservada_en) OR NOT (NEW.vence_en <=> OLD.vence_en)
+--      OR (OLD.estado <> 'pendiente' AND
+--          (NOT (NEW.estado <=> OLD.estado) OR NOT (NEW.confirmada_en <=> OLD.confirmada_en)))
+--      OR (OLD.estado = 'pendiente' AND NEW.estado IN ('exito', 'fallido') AND
+--          (UTC_TIMESTAMP(6) >= OLD.vence_en OR NEW.confirmada_en IS NULL OR
+--           NEW.confirmada_en <> UTC_TIMESTAMP(6)))
+--      OR (OLD.estado = 'pendiente' AND NEW.estado NOT IN ('pendiente', 'exito', 'fallido')) THEN
+--     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Transicion no permitida';
+--   END IF;
+-- END;
+-- CHECK propuesto controla coherencia del estado y fecha; el trigger no garantiza
+-- confirmación simultánea de correo e IP. No conceder DELETE directo a la app.
+-- La hora de sentencia UTC_TIMESTAMP(6) se contrasta con la fecha suministrada y
+-- el vencimiento; no garantiza vigencia hasta COMMIT. Revisar reloj del servidor,
+-- sincronización, retrocesos, diferencia con el reloj Node y precisión en ensayos.
+-- El repositorio actual debe adaptarse para usar UTC_TIMESTAMP(6) en su UPDATE:
+-- una fecha calculada antes por Node no coincide necesariamente; no integrar ni
+-- habilitar hasta revisar ambas filas, relojes, transacción y pruebas reales.
+-- Pruebas futuras autorizadas: intento de revertir éxito/fallo a pendiente, alterar
+-- fecha terminal, cambiar identidad/HMAC/TTL, confirmar fuera del TTL, confirmar
+-- una sola fila y operar concurrentemente; verificar rollback y privilegios reales.
+-- Ensayar por separado purga controlada y evitar afirmar integridad entre filas.
+--
+-- Protección adicional candidata para las tablas existentes de 001. La revocación
+-- y el consumo, una vez establecidos, son inmutables incluso ante UPDATE directo.
+-- No bloquean INSERT inicial terminal ni DELETE por una identidad privilegiada.
+-- CREATE TRIGGER bu_sesiones_irreversibles BEFORE UPDATE ON sesiones
+-- FOR EACH ROW
+-- BEGIN
+--   IF NOT (NEW.id <=> OLD.id) OR NOT (NEW.usuario_id <=> OLD.usuario_id)
+--      OR NOT (NEW.creada_en <=> OLD.creada_en) OR NOT (NEW.expira_en <=> OLD.expira_en)
+--      OR (OLD.revocada_en IS NOT NULL AND NOT (NEW.revocada_en <=> OLD.revocada_en)) THEN
+--     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Transicion de sesion no permitida';
+--   END IF;
+-- END;
+-- CREATE TRIGGER bu_renovaciones_irreversibles BEFORE UPDATE ON renovaciones_sesion
+-- FOR EACH ROW
+-- BEGIN
+--   IF NOT (NEW.id <=> OLD.id) OR NOT (NEW.sesion_id <=> OLD.sesion_id)
+--      OR NOT (NEW.secreto_hash <=> OLD.secreto_hash)
+--      OR NOT (NEW.emitida_en <=> OLD.emitida_en) OR NOT (NEW.expira_en <=> OLD.expira_en)
+--      OR (OLD.utilizada_en IS NOT NULL AND NOT (NEW.utilizada_en <=> OLD.utilizada_en))
+--      OR (OLD.revocada_en IS NOT NULL AND NOT (NEW.revocada_en <=> OLD.revocada_en)) THEN
+--     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Transicion de renovacion no permitida';
+--   END IF;
+-- END;
+-- Estos triggers permiten revocar una renovación ya utilizada, tal como requiere
+-- revokeFamily de rotation-transactional.js; 001 mantiene sus CHECK de fechas.
+-- No se deben convertir en migración ejecutable sin ensayo y autorización.
+--
+-- BLOQUEO DE DISEÑO: el repositorio actual inserta coordinación con ON DUPLICATE
+-- KEY UPDATE actualizada_en = actualizada_en; por tanto ese campo no acredita la
+-- última actividad. Borrar coordinación por antigüedad podría dividir el dominio
+-- de bloqueo entre escritores concurrentes. No se propone borrar esas filas.
+-- Las filas de coordinación no se borran: crecimiento sin límite; monitorizar
+-- cantidad, tamaño, capacidad y alertas. actualizada_en no indica última actividad.
+-- BLOQUEO DE DISEÑO: la purga siguiente es candidata NO VALIDADA. La seguridad
+-- depende de Node confiable, aislamiento, reloj UTC y pruebas reales de bloqueos.
+-- Se procesa como máximo UNA solicitud por llamada (dos filas), no un barrido.
+-- Descubrimiento por rutina DEFINER limitada: solo devuelve IDs; es orientativo.
+-- Un fallo exige que Node descarte TODA la transacción. Nunca capturar el error y
+-- confirmar; autocommit o invocación independiente NO son seguros. La rutina no
+-- inicia ni finaliza transacciones y no debe confirmar trabajo previo implícitamente.
+-- No demuestra que la conexión esté en una transacción explícita. Si el caller es
+-- malicioso o incumple el protocolo no existe garantía de atomicidad ni auditoría.
+-- La prelectura puede ser obsoleta; se bloquean ambas coordinaciones y se vuelve
+-- a comprobar cada fila bajo lectura actual. La ausencia o divergencia falla cerrado.
+-- El orden correo, ip coincide con Node; interbloqueos y timeout requieren rollback
+-- completo y retry acotado por el caller, no retry tras resultado de commit incierto.
+-- Actor NULL no identifica por sí mismo al responsable: el motivo registra una
+-- identidad técnica declarada y cantidad; es evidencia externa, no autenticación.
+-- El caller debe autenticar esa identidad externamente y aportar correlación por
+-- solicitud; jamás incluir HMAC, correo o IP en logs o auditoría.
+-- Desplegar solo tras ensayar sintaxis, grants, errores, rollback, races y auditoría.
+-- DELIMITER $$
+-- CREATE DEFINER = 'bm_purga_definer'@'localhost' PROCEDURE purgar_intento(IN p_id BINARY(16), IN p_responsable VARCHAR(64))
+-- SQL SECURITY DEFINER
+-- MODIFIES SQL DATA
+-- BEGIN
+--   DECLARE vc SMALLINT UNSIGNED;
+--   DECLARE vi SMALLINT UNSIGNED;
+--   DECLARE hc BINARY(32);
+--   DECLARE hi BINARY(32);
+--   DECLARE dummy VARCHAR(8);
+--   DECLARE n INT DEFAULT 0;
+--   DECLARE corte DATETIME(6);
+--   DECLARE CONTINUE HANDLER FOR NOT FOUND SET n = -1;
+--   IF p_id IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Solicitud invalida'; END IF;
+--   IF p_responsable IS NULL OR NOT REGEXP_LIKE(p_responsable, '^[A-Za-z0-9_-]{1,64}$', 'c') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Responsable invalido'; END IF;
+--   SELECT clave_version, clave_hmac INTO vc, hc FROM intentos_autenticacion WHERE solicitud_id = p_id AND ambito = 'correo';
+--   IF n = -1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Par incompleto'; END IF;
+--   SELECT clave_version, clave_hmac INTO vi, hi FROM intentos_autenticacion WHERE solicitud_id = p_id AND ambito = 'ip';
+--   IF n = -1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Par incompleto'; END IF;
+--   SELECT ambito INTO dummy FROM intentos_coordinacion WHERE ambito = 'correo' AND clave_version = vc AND clave_hmac = hc FOR UPDATE;
+--   IF n = -1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Coordinacion ausente'; END IF;
+--   SELECT ambito INTO dummy FROM intentos_coordinacion WHERE ambito = 'ip' AND clave_version = vi AND clave_hmac = hi FOR UPDATE;
+--   IF n = -1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Coordinacion ausente'; END IF;
+--   SET corte = UTC_TIMESTAMP(6);
+--   SELECT ambito INTO dummy FROM intentos_autenticacion WHERE solicitud_id = p_id AND ambito = 'correo' AND clave_version = vc AND clave_hmac = hc
+--     AND TIMESTAMPADD(HOUR, 24, GREATEST(vence_en, CASE WHEN estado = 'fallido' THEN TIMESTAMPADD(MINUTE, 15, confirmada_en) WHEN estado = 'exito' THEN confirmada_en ELSE vence_en END)) < corte FOR UPDATE;
+--   IF n = -1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Par no elegible'; END IF;
+--   SELECT ambito INTO dummy FROM intentos_autenticacion WHERE solicitud_id = p_id AND ambito = 'ip' AND clave_version = vi AND clave_hmac = hi
+--     AND TIMESTAMPADD(HOUR, 24, GREATEST(vence_en, CASE WHEN estado = 'fallido' THEN TIMESTAMPADD(MINUTE, 15, confirmada_en) WHEN estado = 'exito' THEN confirmada_en ELSE vence_en END)) < corte FOR UPDATE;
+--   IF n = -1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Par no elegible'; END IF;
+--   DELETE FROM intentos_autenticacion WHERE solicitud_id = p_id;
+--   IF ROW_COUNT() <> 2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Par inconsistente'; END IF;
+--   INSERT INTO auditoria_autenticacion (actor_usuario_id, sujeto_usuario_id, accion, resultado, motivo, correlacion_id, ocurrido_en)
+--   VALUES (NULL, NULL, 'purga_intentos', 'exito', CONCAT('retencion 24h; responsable=', p_responsable, '; cantidad=2'), p_id, corte);
+-- END$$
+-- CREATE DEFINER = 'bm_purga_definer'@'localhost' PROCEDURE candidatos_purga(IN p_limite INT)
+-- SQL SECURITY DEFINER
+-- READS SQL DATA
+-- BEGIN
+--   DECLARE corte DATETIME(6);
+--   IF p_limite IS NULL OR p_limite < 1 OR p_limite > 100 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Limite invalido'; END IF;
+--   SET corte = UTC_TIMESTAMP(6);
+--   SELECT solicitud_id FROM intentos_autenticacion
+--   GROUP BY solicitud_id
+--   HAVING COUNT(*) = 2 AND SUM(ambito = 'correo') = 1 AND SUM(ambito = 'ip') = 1
+--      AND SUM(TIMESTAMPADD(HOUR, 24, GREATEST(vence_en, CASE WHEN estado = 'fallido' THEN TIMESTAMPADD(MINUTE, 15, confirmada_en) WHEN estado = 'exito' THEN confirmada_en ELSE vence_en END)) < corte) = 2
+--   ORDER BY solicitud_id LIMIT p_limite;
+-- END$$
+-- DELIMITER ;
+-- Privilegios candidatos sobre esquema simbólico bm_auth; sustituir solo tras revisión.
+-- Cuentas aisladas nuevas, sin roles heredados ni privilegios globales, sin GRANT OPTION.
+-- No crear cuentas ni establecer secretos aquí. SELECT FOR UPDATE exige SELECT y
+-- privilegio adicional DELETE, LOCK TABLES o UPDATE sobre al menos una tabla; el
+-- alcance por columna y joins debe ensayarse en MySQL 8.4. UPDATE(id) candidato en
+-- roles, usuarios y credenciales amplía capacidad de escritura: no se ha demostrado
+-- mínimo ni existe aprobación específica para ese incremento. NO CONCEDER: pendiente
+-- determinar alternativa de menor privilegio y solicitar decisión si fuera necesario.
+-- GRANT SELECT (id, codigo), UPDATE (id) ON bm_auth.roles TO 'bm_auth_app'@'localhost';
+-- GRANT SELECT (id, rol_id, correo_normalizado, habilitado, correo_verificado_en), UPDATE (id) ON bm_auth.usuarios TO 'bm_auth_app'@'localhost';
+-- GRANT SELECT (usuario_id, hash_bcrypt, cambiado_en), UPDATE (usuario_id) ON bm_auth.credenciales TO 'bm_auth_app'@'localhost';
+-- GRANT SELECT (id, usuario_id, creada_en, expira_en, revocada_en), INSERT (id, usuario_id, creada_en, expira_en), UPDATE (revocada_en) ON bm_auth.sesiones TO 'bm_auth_app'@'localhost';
+-- GRANT SELECT (id, sesion_id, secreto_hash, emitida_en, expira_en, utilizada_en, revocada_en), INSERT (id, sesion_id, secreto_hash, emitida_en, expira_en), UPDATE (utilizada_en, revocada_en) ON bm_auth.renovaciones_sesion TO 'bm_auth_app'@'localhost';
+-- GRANT SELECT (solicitud_id, ambito, clave_version, clave_hmac, reservada_en, vence_en, estado, confirmada_en), INSERT (solicitud_id, ambito, clave_version, clave_hmac, reservada_en, vence_en, estado, confirmada_en), UPDATE (estado, confirmada_en) ON bm_auth.intentos_autenticacion TO 'bm_auth_app'@'localhost';
+-- GRANT SELECT (ambito, clave_version, clave_hmac, actualizada_en), INSERT (ambito, clave_version, clave_hmac, actualizada_en), UPDATE (actualizada_en) ON bm_auth.intentos_coordinacion TO 'bm_auth_app'@'localhost';
+-- GRANT INSERT (actor_usuario_id, sujeto_usuario_id, accion, resultado, motivo, correlacion_id, ocurrido_en) ON bm_auth.auditoria_autenticacion TO 'bm_auth_app'@'localhost';
+-- Definer separado, cuenta bloqueada sin login: DELETE solo de intentos, jamás coordinación.
+-- GRANT SELECT, DELETE ON bm_auth.intentos_autenticacion TO 'bm_purga_definer'@'localhost';
+-- GRANT SELECT, UPDATE (actualizada_en) ON bm_auth.intentos_coordinacion TO 'bm_purga_definer'@'localhost';
+-- GRANT INSERT (actor_usuario_id, sujeto_usuario_id, accion, resultado, motivo, correlacion_id, ocurrido_en) ON bm_auth.auditoria_autenticacion TO 'bm_purga_definer'@'localhost';
+-- GRANT EXECUTE ON PROCEDURE bm_auth.purgar_intento TO 'bm_mantenimiento'@'localhost';
+-- GRANT EXECUTE ON PROCEDURE bm_auth.candidatos_purga TO 'bm_mantenimiento'@'localhost';
+-- La identidad de mantenimiento requiere un caller Node confiable y transaccional.
+-- Verificar grants efectivos y privilegios de DEFINER/creación por separado. No se
+-- autoriza aplicar nada; 003 sigue bloqueada y login permanece cerrado.

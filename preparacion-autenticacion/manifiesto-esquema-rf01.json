@@ -1,0 +1,52 @@
+{
+  "estado": "candidato_fuente_no_normalizado",
+  "autorizado": false,
+  "advertencia": "SQL fuente textual; no equivale a SHOW CREATE ni acredita el esquema real. Cotejamientos no explicitos dependen del esquema. Requiere manifiesto normalizado, revision y aprobacion externa.",
+  "tablas": {
+    "versiones_esquema": {
+      "migracion": "000",
+      "create_table_sql": "CREATE TABLE versiones_esquema (\n  version VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  estado ENUM('en_progreso','aplicada','fallida') NOT NULL,\n  checksum_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  iniciada_en DATETIME(6) NOT NULL,\n  finalizada_en DATETIME(6) NULL,\n  PRIMARY KEY (version),\n  CONSTRAINT ck_version_checksum CHECK (REGEXP_LIKE(checksum_sha256, '^[0-9a-fA-F]{64}$', 'c')),\n  CONSTRAINT ck_version_fechas CHECK (finalizada_en IS NULL OR finalizada_en >= iniciada_en),\n  CONSTRAINT ck_version_estado CHECK (\n    (estado = 'en_progreso' AND finalizada_en IS NULL) OR\n    (estado IN ('aplicada', 'fallida') AND finalizada_en IS NOT NULL)\n  )\n) ENGINE=InnoDB;"
+    },
+    "roles": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE roles (\n  id SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,\n  codigo VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  PRIMARY KEY (id), UNIQUE KEY uq_roles_codigo (codigo)\n) ENGINE=InnoDB;"
+    },
+    "usuarios": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE usuarios (\n  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n  rol_id SMALLINT UNSIGNED NOT NULL,\n  nombre VARCHAR(100) NOT NULL,\n  apellido VARCHAR(100) NOT NULL,\n  correo_normalizado VARCHAR(254) NOT NULL,\n  telefono VARCHAR(32) NOT NULL,\n  correo_verificado_en DATETIME(6) NULL,\n  habilitado BOOLEAN NOT NULL DEFAULT TRUE,\n  creado_en DATETIME(6) NOT NULL,\n  actualizado_en DATETIME(6) NOT NULL,\n  PRIMARY KEY (id),\n  UNIQUE KEY uq_usuarios_correo (correo_normalizado),\n  KEY ix_usuarios_rol (rol_id),\n  CONSTRAINT fk_usuario_rol FOREIGN KEY (rol_id) REFERENCES roles(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT,\n  CONSTRAINT ck_usuario_habilitado CHECK (habilitado IN (0, 1)),\n  CONSTRAINT ck_usuario_fechas CHECK (actualizado_en >= creado_en),\n  CONSTRAINT ck_usuario_verificado CHECK (correo_verificado_en IS NULL OR correo_verificado_en >= creado_en)\n) ENGINE=InnoDB;"
+    },
+    "credenciales": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE credenciales (\n  usuario_id BIGINT UNSIGNED NOT NULL,\n  hash_bcrypt VARCHAR(60) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  cambiado_en DATETIME(6) NOT NULL,\n  PRIMARY KEY (usuario_id),\n  CONSTRAINT fk_credencial_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT\n) ENGINE=InnoDB;"
+    },
+    "verificaciones_email": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE verificaciones_email (\n  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n  usuario_id BIGINT UNSIGNED NOT NULL,\n  codigo_hmac BINARY(32) NOT NULL,\n  clave_hmac_version SMALLINT UNSIGNED NOT NULL,\n  intentos_fallidos TINYINT UNSIGNED NOT NULL DEFAULT 0,\n  creado_en DATETIME(6) NOT NULL,\n  expira_en DATETIME(6) NOT NULL,\n  consumido_en DATETIME(6) NULL,\n  invalidado_en DATETIME(6) NULL,\n  PRIMARY KEY (id),\n  UNIQUE KEY uq_verificacion_id_usuario (id, usuario_id),\n  KEY ix_verificacion_usuario_fecha (usuario_id, creado_en),\n  KEY ix_verificacion_expira (expira_en),\n  CONSTRAINT fk_verificacion_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT,\n  CONSTRAINT ck_verificacion_intentos CHECK (intentos_fallidos <= 5),\n  CONSTRAINT ck_verificacion_vigencia CHECK (expira_en > creado_en AND expira_en <= TIMESTAMPADD(MINUTE, 15, creado_en)),\n  CONSTRAINT ck_verificacion_consumo CHECK (consumido_en IS NULL OR (consumido_en >= creado_en AND consumido_en < expira_en)),\n  CONSTRAINT ck_verificacion_invalidacion CHECK (invalidado_en IS NULL OR invalidado_en >= creado_en),\n  CONSTRAINT ck_verificacion_estado CHECK (consumido_en IS NULL OR invalidado_en IS NULL)\n) ENGINE=InnoDB;"
+    },
+    "envios_verificacion": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE envios_verificacion (\n  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n  usuario_id BIGINT UNSIGNED NOT NULL,\n  verificacion_id BIGINT UNSIGNED NOT NULL,\n  solicitado_en DATETIME(6) NOT NULL,\n  PRIMARY KEY (id), UNIQUE KEY uq_envio_verificacion (verificacion_id),\n  KEY ix_envios_usuario_fecha (usuario_id, solicitado_en),\n  KEY ix_envios_verificacion_usuario (verificacion_id, usuario_id),\n  CONSTRAINT fk_envio_verificacion_usuario FOREIGN KEY (verificacion_id, usuario_id)\n    REFERENCES verificaciones_email(id, usuario_id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT\n) ENGINE=InnoDB;"
+    },
+    "sesiones": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE sesiones (\n  id BINARY(16) NOT NULL,\n  usuario_id BIGINT UNSIGNED NOT NULL,\n  creada_en DATETIME(6) NOT NULL,\n  expira_en DATETIME(6) NOT NULL,\n  revocada_en DATETIME(6) NULL,\n  PRIMARY KEY (id), KEY ix_sesion_usuario (usuario_id),\n  KEY ix_sesion_expira (expira_en),\n  CONSTRAINT fk_sesion_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT,\n  CONSTRAINT ck_sesion_vigencia CHECK (expira_en > creada_en AND expira_en <= TIMESTAMPADD(HOUR, 8, creada_en)),\n  CONSTRAINT ck_sesion_revocacion CHECK (revocada_en IS NULL OR revocada_en >= creada_en)\n) ENGINE=InnoDB;"
+    },
+    "renovaciones_sesion": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE renovaciones_sesion (\n  id BINARY(16) NOT NULL,\n  sesion_id BINARY(16) NOT NULL,\n  secreto_hash BINARY(32) NOT NULL,\n  emitida_en DATETIME(6) NOT NULL,\n  expira_en DATETIME(6) NOT NULL,\n  utilizada_en DATETIME(6) NULL,\n  revocada_en DATETIME(6) NULL,\n  PRIMARY KEY (id), UNIQUE KEY uq_renovacion_hash (secreto_hash),\n  KEY ix_renovacion_sesion (sesion_id, emitida_en),\n  KEY ix_renovacion_expira (expira_en),\n  CONSTRAINT fk_renovacion_sesion FOREIGN KEY (sesion_id) REFERENCES sesiones(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT,\n  CONSTRAINT ck_renovacion_vigencia CHECK (expira_en > emitida_en),\n  CONSTRAINT ck_renovacion_uso CHECK (utilizada_en IS NULL OR utilizada_en >= emitida_en),\n  CONSTRAINT ck_renovacion_revocacion CHECK (revocada_en IS NULL OR revocada_en >= emitida_en),\n  CONSTRAINT ck_renovacion_uso_vigente CHECK (utilizada_en IS NULL OR utilizada_en < expira_en)\n) ENGINE=InnoDB;"
+    },
+    "recuperaciones_contrasena": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE recuperaciones_contrasena (\n  id BINARY(16) NOT NULL,\n  usuario_id BIGINT UNSIGNED NOT NULL,\n  secreto_hmac BINARY(32) NOT NULL,\n  clave_hmac_version SMALLINT UNSIGNED NOT NULL,\n  intentos_fallidos TINYINT UNSIGNED NOT NULL DEFAULT 0,\n  creado_en DATETIME(6) NOT NULL,\n  expira_en DATETIME(6) NOT NULL,\n  consumido_en DATETIME(6) NULL,\n  invalidado_en DATETIME(6) NULL,\n  PRIMARY KEY (id), UNIQUE KEY uq_recuperacion_id_usuario (id, usuario_id),\n  KEY ix_recuperacion_usuario (usuario_id, creado_en),\n  KEY ix_recuperacion_expira (expira_en),\n  CONSTRAINT fk_recuperacion_usuario FOREIGN KEY (usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT,\n  CONSTRAINT ck_recuperacion_intentos CHECK (intentos_fallidos <= 5),\n  CONSTRAINT ck_recuperacion_vigencia CHECK (expira_en > creado_en AND expira_en <= TIMESTAMPADD(MINUTE, 15, creado_en)),\n  CONSTRAINT ck_recuperacion_consumo CHECK (consumido_en IS NULL OR (consumido_en >= creado_en AND consumido_en < expira_en)),\n  CONSTRAINT ck_recuperacion_invalidacion CHECK (invalidado_en IS NULL OR invalidado_en >= creado_en),\n  CONSTRAINT ck_recuperacion_estado CHECK (consumido_en IS NULL OR invalidado_en IS NULL)\n) ENGINE=InnoDB;"
+    },
+    "envios_recuperacion": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE envios_recuperacion (\n  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n  usuario_id BIGINT UNSIGNED NOT NULL,\n  recuperacion_id BINARY(16) NOT NULL,\n  solicitado_en DATETIME(6) NOT NULL,\n  PRIMARY KEY (id), UNIQUE KEY uq_envio_recuperacion (recuperacion_id),\n  KEY ix_envios_recuperacion_usuario_fecha (usuario_id, solicitado_en),\n  KEY ix_envios_recuperacion_id_usuario (recuperacion_id, usuario_id),\n  CONSTRAINT fk_envio_recuperacion_usuario FOREIGN KEY (recuperacion_id, usuario_id)\n    REFERENCES recuperaciones_contrasena(id, usuario_id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT\n) ENGINE=InnoDB;"
+    },
+    "auditoria_autenticacion": {
+      "migracion": "001",
+      "create_table_sql": "CREATE TABLE auditoria_autenticacion (\n  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,\n  actor_usuario_id BIGINT UNSIGNED NULL,\n  sujeto_usuario_id BIGINT UNSIGNED NULL,\n  accion VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  resultado VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  motivo VARCHAR(255) NULL,\n  correlacion_id BINARY(16) NULL,\n  ocurrido_en DATETIME(6) NOT NULL,\n  PRIMARY KEY (id),\n  KEY ix_auditoria_actor_fecha (actor_usuario_id, ocurrido_en),\n  KEY ix_auditoria_sujeto_fecha (sujeto_usuario_id, ocurrido_en),\n  KEY ix_auditoria_fecha (ocurrido_en), KEY ix_auditoria_correlacion (correlacion_id),\n  CONSTRAINT fk_auditoria_actor FOREIGN KEY (actor_usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT,\n  CONSTRAINT fk_auditoria_sujeto FOREIGN KEY (sujeto_usuario_id) REFERENCES usuarios(id)\n    ON DELETE RESTRICT ON UPDATE RESTRICT\n) ENGINE=InnoDB;"
+    }
+  },
+  "roles_sql": "INSERT INTO roles (codigo) VALUES ('cliente'), ('cajero'), ('repartidor'), ('administrador');"
+}

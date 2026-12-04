@@ -1,0 +1,15 @@
+-- NO EJECUTAR SIN REVISIÓN Y AUTORIZACIÓN. Cuenta exclusiva de Catálogo.
+-- Amplía los privilegios mínimos para reservas. Requiere 001, 002 y 003 de
+-- esta carpeta ya revisados y aplicados en basicmarket_catalogo_mvp.
+-- Cuenta y host unificados con la instalación local: bm_catalogo_app@127.0.0.1.
+-- Quitar "-- " de cada línea solo al aplicar, después de sql/003.
+-- GRANT SELECT, INSERT, UPDATE ON basicmarket_catalogo_mvp.reservas_stock TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT, UPDATE ON basicmarket_catalogo_mvp.reservas_stock_items TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_catalogo_mvp.reservas_stock_historial TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT, UPDATE ON basicmarket_catalogo_mvp.reservas_stock_claims TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_catalogo_mvp.reservas_stock_historial_sistema TO 'bm_catalogo_app'@'127.0.0.1';
+-- La cuenta existente ya tiene SELECT en productos y auditoria (INSERT);
+-- reservas requiere además UPDATE (disponible,reservado) en inventario,
+-- que sustituye al UPDATE (disponible) actual:
+-- GRANT UPDATE (disponible,reservado) ON basicmarket_catalogo_mvp.inventario TO 'bm_catalogo_app'@'127.0.0.1';
+-- No conceder DELETE. Verificar bloqueos y privilegios reales antes de operar.

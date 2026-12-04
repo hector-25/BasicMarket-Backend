@@ -1,0 +1,19 @@
+{
+  "name": "basicmarket-backend",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=24.18.0 <25", "npm": ">=11.16.0 <12" },
+  "scripts": {
+    "dev:gateway": "node --env-file-if-exists=.env gateway/server.js",
+    "dev:auth": "node --env-file-if-exists=.env autenticacion/server.js",
+    "dev:catalogo": "node --env-file-if-exists=.env catalogo/server.js",
+    "dev:pedidos": "node --env-file-if-exists=.env pedidos/server.js",
+    "dev:pagos": "node --env-file-if-exists=.env pagos/server.js",
+    "crear-personal": "node --env-file-if-exists=.env scripts/crear-personal.js",
+    "verificar-contrasena": "node --env-file-if-exists=.env scripts/verificar-contrasena.js",
+    "restablecer-contrasena": "node --env-file-if-exists=.env scripts/restablecer-contrasena.js",
+    "test": "jest --runInBand"
+  },
+  "dependencies": { "express": "^5.1.0", "mysql2": "3.24.6", "bcrypt": "6.0.0", "jsonwebtoken": "9.0.3" },
+  "devDependencies": { "jest": "^30.0.0", "supertest": "^7.1.0" }
+}

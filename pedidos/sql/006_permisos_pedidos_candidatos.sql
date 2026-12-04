@@ -1,0 +1,17 @@
+-- NO EJECUTAR SIN REVISIÓN Y AUTORIZACIÓN. Cuenta exclusiva, no root.
+-- Completa los privilegios de la cuenta de Pedidos para el núcleo y las
+-- transiciones. Cuenta y host unificados con la instalación local:
+-- bm_pedidos_app@127.0.0.1. Quitar "-- " de cada línea solo al aplicar.
+-- GRANT SELECT ON basicmarket_pedidos_mvp.configuracion_pedidos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT UPDATE (tarifa_domicilio_centavos) ON basicmarket_pedidos_mvp.configuracion_pedidos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.auditoria_configuracion_pedidos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT (id,codigo,porcentaje,activo,inicia_en,termina_en) ON basicmarket_pedidos_mvp.cupones TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.cupon_usos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT, UPDATE ON basicmarket_pedidos_mvp.pedidos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.pedido_items TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT, UPDATE ON basicmarket_pedidos_mvp.intentos_reserva TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.historial_pedido TO 'bm_pedidos_app'@'127.0.0.1';
+-- Carrito (ver 002): SELECT/INSERT/UPDATE en carritos y SELECT/INSERT/UPDATE/DELETE en carrito_items.
+-- SELECT ... FOR UPDATE/FOR SHARE requiere revisar los privilegios efectivos en
+-- la versión MySQL instalada; no ampliar a ciegas ni conceder acceso a las bases
+-- de Autenticación o Catálogo.

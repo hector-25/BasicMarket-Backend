@@ -1,0 +1,18 @@
+-- NO EJECUTAR. Consultas ilustrativas sujetas a aprobación y revisión de privilegios.
+-- En A, anotar identidad y estado antes de comenzar; no registrar credenciales.
+-- SELECT VERSION(), CONNECTION_ID(), CURRENT_USER(), CURRENT_ROLE(), @@session.autocommit, @@session.transaction_isolation, @@session.transaction_read_only, @@global.performance_schema;
+-- SHOW GRANTS;
+-- En B: sustituir manualmente el marcador por ID numérico de A verificado; no adivinar.
+-- SELECT THREAD_ID, PROCESSLIST_ID, INSTRUMENTED, HISTORY FROM performance_schema.threads WHERE PROCESSLIST_ID = <ID_A>;
+-- SELECT t.PROCESSLIST_ID, e.THREAD_ID, e.EVENT_ID, e.STATE, e.ACCESS_MODE, e.ISOLATION_LEVEL, e.AUTOCOMMIT, e.XID_FORMAT_ID, e.XA_STATE
+-- FROM performance_schema.threads AS t JOIN performance_schema.events_transactions_current AS e ON e.THREAD_ID = t.THREAD_ID
+-- WHERE t.PROCESSLIST_ID = <ID_A>;
+-- SELECT NAME, ENABLED, TIMED FROM performance_schema.setup_instruments WHERE NAME = 'transaction';
+-- SELECT NAME, ENABLED FROM performance_schema.setup_consumers WHERE NAME IN ('global_instrumentation','thread_instrumentation','events_transactions_current','events_transactions_history');
+-- Consultar setup_actors y flags del hilo si existe filtrado; verificar visibilidad real de A.
+-- SELECT * FROM performance_schema.setup_actors;
+-- SELECT id, valor FROM basicmarket_ensayo_transacciones_rf01.marcadores WHERE id = 1;
+-- B debe usar READ COMMITTED o finalizar la transacción antes de cada snapshot.
+-- Fila ausente, error de permisos, hilo no visible, eventos antiguos o filtrado: indeterminado.
+-- No usar una consulta dentro de A como guard sin medir el efecto de consulta y CALL.
+-- XA RECOVER solo con XA_RECOVER_ADMIN, aprobación e instancia desechable; no se ejecuta aquí.

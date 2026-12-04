@@ -1,0 +1,30 @@
+node_modules/
+.env
+.env.*
+!.env.example
+coverage/
+.dev-outbox/
+
+# Respaldos y archivos sensibles
+*.bak
+*.bak.*
+*.antes-*
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.log
+backups/
+respaldos/
+comprobantes/
+
+# Archivos accidentales
+/11111111111111111111111
+/ALTER
+/IDENTIFIED
+
+# Archivos generados por Python
+__pycache__/
+*.pyc
+*.pyo

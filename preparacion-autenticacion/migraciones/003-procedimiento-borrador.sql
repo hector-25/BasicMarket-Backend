@@ -1,0 +1,50 @@
+-- NO EJECUTAR: pseudocodigo incompleto; no es una migracion segura.
+-- BLOQUEO: verificar sin afectar trabajo ajeno que no haya transaccion previa.
+-- autocommit=1 no lo prueba; no existe aun comprobacion fiable validada.
+-- El siguiente esquema presupone esa precondicion, NO implementar ni descomentar.
+-- CREATE DEFINER = '<definer_dedicado>'@'<host_restringido>'
+-- PROCEDURE registrar_cliente(
+--   IN p_nombre VARCHAR(100), IN p_apellido VARCHAR(100),
+--   IN p_correo VARCHAR(254), IN p_telefono VARCHAR(32),
+--   IN p_hash VARCHAR(60), IN p_hmac VARBINARY(32),
+--   IN p_version SMALLINT UNSIGNED, IN p_correlacion BINARY(16),
+--   OUT p_usuario BIGINT UNSIGNED
+-- ) SQL SECURITY DEFINER
+-- BEGIN
+--   DECLARE v_rol SMALLINT UNSIGNED DEFAULT NULL;
+--   DECLARE v_usuario BIGINT UNSIGNED;
+--   DECLARE v_verificacion BIGINT UNSIGNED;
+--   DECLARE v_ahora DATETIME(6);
+--   SET p_usuario = NULL;
+--   PRECONDICION_NO_RESUELTA: rechazar transaccion previa sin COMMIT ni ROLLBACK;
+--   BEGIN
+--     DECLARE EXIT HANDLER FOR SQLEXCEPTION
+--     BEGIN
+--       ROLLBACK;
+--       RESIGNAL;
+--     END;
+--     START TRANSACTION;
+--     SET v_ahora = UTC_TIMESTAMP(6);
+--     SELECT id INTO v_rol FROM roles WHERE codigo = 'cliente';
+--     IF v_rol IS NULL OR p_hmac IS NULL OR OCTET_LENGTH(p_hmac) <> 32 THEN
+--       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'registro invalido';
+--     END IF;
+--     INSERT INTO usuarios (rol_id,nombre,apellido,correo_normalizado,telefono,creado_en,actualizado_en)
+--       VALUES (v_rol,p_nombre,p_apellido,p_correo,p_telefono,v_ahora,v_ahora);
+--     SET v_usuario = LAST_INSERT_ID();
+--     INSERT INTO credenciales (usuario_id,hash_bcrypt,cambiado_en)
+--       VALUES (v_usuario,p_hash,v_ahora);
+--     INSERT INTO verificaciones_email (usuario_id,codigo_hmac,clave_hmac_version,creado_en,expira_en)
+--       VALUES (v_usuario,p_hmac,p_version,v_ahora,TIMESTAMPADD(MINUTE,15,v_ahora));
+--     SET v_verificacion = LAST_INSERT_ID();
+--     INSERT INTO envios_verificacion (usuario_id,verificacion_id,solicitado_en)
+--       VALUES (v_usuario,v_verificacion,v_ahora);
+--     INSERT INTO auditoria_autenticacion (actor_usuario_id,sujeto_usuario_id,accion,resultado,motivo,correlacion_id,ocurrido_en)
+--       VALUES (v_usuario,v_usuario,'registro','exito',NULL,p_correlacion,v_ahora);
+--     COMMIT;
+--     SET p_usuario = v_usuario;
+--   END;
+-- END;
+-- Backend valida entradas y genera codigo, bcrypt y HMAC versionado; sin rol ni fechas.
+-- Correo solo tras COMMIT confirmado. COMMIT incierto: no enviar ni reintentar;
+-- reconciliar. Auditoria de fallos por canal independiente sujeto a disponibilidad.

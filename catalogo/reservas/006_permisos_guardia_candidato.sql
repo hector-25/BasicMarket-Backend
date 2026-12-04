@@ -1,0 +1,12 @@
+-- NO EJECUTAR SIN REVISIÓN Y AUTORIZACIÓN. Cuenta exclusiva de Catálogo.
+-- Requiere 005 aplicado y verificado (tabla, trigger, función y vista).
+-- La aplicación solo necesita leer/insertar el marcador, consultar la vista y
+-- ejecutar la función que valida el trigger; el trigger se ejecuta con los
+-- privilegios de su definer, no de la app.
+-- Quitar "-- " de cada línea solo al aplicar.
+-- GRANT SELECT, INSERT ON basicmarket_catalogo_mvp.reservas_stock_guardia_cobro TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT ON basicmarket_catalogo_mvp.vista_guardia_cobro TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT EXECUTE ON FUNCTION basicmarket_catalogo_mvp.fn_guardia_cobro_activa TO 'bm_catalogo_app'@'127.0.0.1';
+-- El bloqueo SELECT ... FOR UPDATE sobre reservas_stock ya está cubierto por 004
+-- (SELECT, INSERT, UPDATE). No conceder DELETE, DROP, ALTER, TRIGGER ni GRANT
+-- OPTION sobre la guardia ni acceso a bases de otros servicios.

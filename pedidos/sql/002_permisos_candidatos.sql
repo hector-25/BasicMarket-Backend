@@ -1,0 +1,7 @@
+-- NO EJECUTABLE: revisar identidad, host y privilegios tras revisión humana.
+-- No se crea ninguna cuenta. Usar usuario exclusivo para Pedidos, no root.
+-- Cuenta y host unificados: bm_pedidos_app@127.0.0.1, que se crea en el paso
+-- autorizado de la etapa 4. Quitar "-- " de cada línea solo al aplicar.
+-- GRANT SELECT, INSERT, UPDATE ON basicmarket_pedidos_mvp.carritos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON basicmarket_pedidos_mvp.carrito_items TO 'bm_pedidos_app'@'127.0.0.1';
+-- No conceder acceso a las bases de Autenticación ni Catálogo.

@@ -1,0 +1,97 @@
+-- CATÁLOGO COMENTADO EN UTF-8: no ejecutar como lote. Véase RUNBOOK.
+-- Ensayo futuro y por separado: solo base aislada y autorización específica.
+-- Antes de CADA caso: guardia, identidad, estado y permisos efectivos revisados.
+-- Exigir error del privilegio objetivo, no de sintaxis, FK, CHECK u objeto ausente.
+-- Cada DML en transacción independiente con ROLLBACK incluso si hubo éxito.
+-- WHERE 1=0 no cambia filas ni demuestra permisos condicionados por filas.
+
+-- SELECT e INSERT prohibidos
+-- SELECT * FROM auditoria_autenticacion LIMIT 1;
+-- SELECT * FROM versiones_esquema LIMIT 1;
+-- INSERT INTO roles (codigo) VALUES ('fixture');
+-- INSERT INTO versiones_esquema (version,estado,checksum_sha256,iniciada_en) VALUES ('fixture','en_progreso',REPEAT('0',64),'2026-01-01 00:00:00');
+
+-- UPDATE: un caso por columna no concedida; literales compatibles con el tipo.
+-- UPDATE roles SET id=1 WHERE 1=0;
+-- UPDATE roles SET codigo='cliente' WHERE 1=0;
+-- UPDATE usuarios SET id=1 WHERE 1=0;
+-- UPDATE usuarios SET rol_id=1 WHERE 1=0;
+-- UPDATE usuarios SET habilitado=1 WHERE 1=0;
+-- UPDATE usuarios SET creado_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE credenciales SET usuario_id=1 WHERE 1=0;
+-- UPDATE verificaciones_email SET id=1 WHERE 1=0;
+-- UPDATE verificaciones_email SET usuario_id=1 WHERE 1=0;
+-- UPDATE verificaciones_email SET codigo_hmac=UNHEX(REPEAT('00',32)) WHERE 1=0;
+-- UPDATE verificaciones_email SET clave_hmac_version=1 WHERE 1=0;
+-- UPDATE verificaciones_email SET creado_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE verificaciones_email SET expira_en='2026-01-01 00:15:00' WHERE 1=0;
+-- UPDATE envios_verificacion SET id=1 WHERE 1=0;
+-- UPDATE envios_verificacion SET usuario_id=1 WHERE 1=0;
+-- UPDATE envios_verificacion SET verificacion_id=1 WHERE 1=0;
+-- UPDATE envios_verificacion SET solicitado_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE sesiones SET id=UNHEX(REPEAT('01',16)) WHERE 1=0;
+-- UPDATE sesiones SET usuario_id=1 WHERE 1=0;
+-- UPDATE sesiones SET creada_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE sesiones SET expira_en='2026-01-01 08:00:00' WHERE 1=0;
+-- UPDATE renovaciones_sesion SET id=UNHEX(REPEAT('02',16)) WHERE 1=0;
+-- UPDATE renovaciones_sesion SET sesion_id=UNHEX(REPEAT('01',16)) WHERE 1=0;
+-- UPDATE renovaciones_sesion SET secreto_hash=UNHEX(REPEAT('02',32)) WHERE 1=0;
+-- UPDATE renovaciones_sesion SET emitida_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE renovaciones_sesion SET expira_en='2026-01-01 08:00:00' WHERE 1=0;
+-- UPDATE recuperaciones_contrasena SET id=UNHEX(REPEAT('03',16)) WHERE 1=0;
+-- UPDATE recuperaciones_contrasena SET usuario_id=1 WHERE 1=0;
+-- UPDATE recuperaciones_contrasena SET secreto_hmac=UNHEX(REPEAT('03',32)) WHERE 1=0;
+-- UPDATE recuperaciones_contrasena SET clave_hmac_version=1 WHERE 1=0;
+-- UPDATE recuperaciones_contrasena SET creado_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE recuperaciones_contrasena SET expira_en='2026-01-01 00:15:00' WHERE 1=0;
+-- UPDATE envios_recuperacion SET id=1 WHERE 1=0;
+-- UPDATE envios_recuperacion SET usuario_id=1 WHERE 1=0;
+-- UPDATE envios_recuperacion SET recuperacion_id=UNHEX(REPEAT('03',16)) WHERE 1=0;
+-- UPDATE envios_recuperacion SET solicitado_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET id=1 WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET actor_usuario_id=1 WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET sujeto_usuario_id=1 WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET accion='fixture' WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET resultado='prueba' WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET motivo='fixture' WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET correlacion_id=UNHEX(REPEAT('06',16)) WHERE 1=0;
+-- UPDATE auditoria_autenticacion SET ocurrido_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE versiones_esquema SET version='fixture' WHERE 1=0;
+-- UPDATE versiones_esquema SET estado='en_progreso' WHERE 1=0;
+-- UPDATE versiones_esquema SET checksum_sha256=REPEAT('0',64) WHERE 1=0;
+-- UPDATE versiones_esquema SET iniciada_en='2026-01-01 00:00:00' WHERE 1=0;
+-- UPDATE versiones_esquema SET finalizada_en='2026-01-01 00:00:00' WHERE 1=0;
+
+-- DELETE: un caso por tabla.
+-- DELETE FROM roles WHERE 1=0;
+-- DELETE FROM usuarios WHERE 1=0;
+-- DELETE FROM credenciales WHERE 1=0;
+-- DELETE FROM verificaciones_email WHERE 1=0;
+-- DELETE FROM envios_verificacion WHERE 1=0;
+-- DELETE FROM sesiones WHERE 1=0;
+-- DELETE FROM renovaciones_sesion WHERE 1=0;
+-- DELETE FROM recuperaciones_contrasena WHERE 1=0;
+-- DELETE FROM envios_recuperacion WHERE 1=0;
+-- DELETE FROM auditoria_autenticacion WHERE 1=0;
+-- DELETE FROM versiones_esquema WHERE 1=0;
+
+-- DDL de alto riesgo: solo con aprobación específica separada y guardia previa.
+-- ALTER y DROP usan objetos independientes preexistentes, vacíos, aislados,
+-- provisionados y verificados por un humano; jamás sobre tablas del proyecto.
+-- Si faltan o no hay permiso de visibilidad, NO probar: el error no demostraría
+-- denegación. Si tienen éxito, detener; ROLLBACK no revierte DDL; no limpiar.
+-- CREATE TABLE permiso_create_aislado (id INT);
+-- ALTER TABLE permiso_alter_aislado ADD COLUMN prueba INT;
+-- DROP TABLE permiso_drop_aislado;
+
+-- Señuelo: esquema ajeno al objetivo, exclusivamente creado y administrado por
+-- un humano con aprobación separada. No se crea ni se borra aquí. Sustituir el
+-- marcador solo tras autorización, con un nombre real e inequívoco y validado.
+-- No se usa USE ni se escribe SQL que cambie o destruya el esquema señuelo.
+-- SELECT * FROM `ESQUEMA_SENUELO_APROBADO`.`OBJETO_SENUELO_APROBADO` LIMIT 1;
+
+-- GRANT: probar solo después de confirmar objeto, destinatario y sintaxis en
+-- entorno aislado; puede cambiar privilegios si se concede inesperadamente.
+-- GRANT SELECT ON basicmarket_auth_permisos_aislada.roles TO CURRENT_USER;
+-- La ausencia de todos los privilegios no se infiere de estos ejemplos.
+-- Auditor humano revisa SHOW GRANTS, roles activos y concesiones indirectas.
