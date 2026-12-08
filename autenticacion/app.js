@@ -25,7 +25,7 @@ function send(res, result) {
 
 // `login` conserva la firma histórica para las pruebas y el modo cerrado.
 // `runtime` es la composición RF-01 del MVP; si falta, todo responde 503.
-function createApp(login = unavailableLogin, runtime = null, clientIp = unavailableClientIp, authorize = createAuthorization()) {
+function createApp(login = unavailableLogin, runtime = null, clientIp = unavailableClientIp, authorize = createAuthorization(), interno = null) {
   if (typeof clientIp !== 'function') throw new Error('IP confiable no disponible');
   const app = express();
   const database = createDatabase();
@@ -33,6 +33,18 @@ function createApp(login = unavailableLogin, runtime = null, clientIp = unavaila
   app.locals.runtime = runtime;
   app.disable('x-powered-by');
   app.use(healthRoutes('autenticacion'));
+
+  // Puerta interna de servicio: la usa Pedidos para confirmar que una cuenta es
+  // un repartidor habilitado, sin leer esta base ni recibir datos personales.
+  if (interno && interno.serviceAuth && typeof interno.serviceAuth.middleware === 'function' && interno.repartidores) {
+    app.get('/api/auth/interno/repartidores/:id', interno.serviceAuth.middleware, async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      try { return send(res, await interno.repartidores.habilitado(req.params.id)); }
+      catch (_) { return res.status(503).json({ error: 'Servicio no disponible' }); }
+    });
+  } else {
+    app.get('/api/auth/interno/repartidores/:id', (req, res) => res.status(503).json({ error: 'Servicio no disponible' }));
+  }
 
   app.post('/api/auth/login', express.json({ limit: JSON_LIMIT }), async (req, res) => {
     if (runtime) {
@@ -99,13 +111,27 @@ function createApp(login = unavailableLogin, runtime = null, clientIp = unavaila
   route('/api/auth/logout', 'post', (req) => runtime.logout({
     cookieHeader: req.get('cookie'), csrfHeader: req.get('x-csrf-token')
   }));
+  // El alta está implementada y cerrada por defecto; ver
+  // RF01-REGISTRO-CANDIDATO.md antes de habilitarla.
   route('/api/auth/register', 'post', (req) => runtime.register({ body: req.body }));
-  // Registro, verificación y recuperación aún no están validados para este MVP.
-  const pending = () => ({ status: 503, body: { error: 'Servicio no disponible' } });
-  route('/api/auth/email-verifications/confirm', 'post', pending);
-  route('/api/auth/email-verifications/resend', 'post', pending);
-  route('/api/auth/password-recovery/request', 'post', pending);
-  route('/api/auth/password-recovery/confirm', 'post', pending);
+  // Recuperación y verificación quedan cerradas por flag; sin él responden 503.
+  route('/api/auth/email-verifications/confirm', 'post', (req) => runtime.confirmEmail({
+    cookieHeader: req.get('cookie'), csrfHeader: req.get('x-csrf-token'), body: req.body
+  }));
+  route('/api/auth/email-verifications/resend', 'post', (req) => runtime.resendEmail({
+    cookieHeader: req.get('cookie'), csrfHeader: req.get('x-csrf-token')
+  }));
+  route('/api/auth/password-recovery/request', 'post', (req) => runtime.requestRecovery({ body: req.body }));
+  route('/api/auth/password-recovery/confirm', 'post', (req) => runtime.confirmRecovery({ body: req.body }));
+
+  app.get('/api/auth/email-verifications/status', async (req, res) => {
+    if (!runtime) return res.status(503).json({ error: 'Servicio no disponible' });
+    try {
+      return send(res, await runtime.estadoVerificacion({ cookieHeader: req.get('cookie') }));
+    } catch (_) {
+      return res.status(503).json({ error: 'Servicio no disponible' });
+    }
+  });
 
   app.get('/api/auth/session', async (req, res) => {
     if (!runtime) return res.status(503).json({ error: 'Servicio no disponible' });

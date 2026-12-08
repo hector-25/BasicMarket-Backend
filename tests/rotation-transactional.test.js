@@ -8,7 +8,7 @@ const { SQL: P } = require('../autenticacion/repositories/postcommit-validity');
 const t = Date.parse('2026-01-01T00:00:00Z');
 const sid = Buffer.alloc(16, 1);
 const old = Buffer.alloc(32, 4).toString('base64url');
-function fixture() {
+function fixture(permitirClienteNoVerificado = false) {
   const state = { time: t, lockAdvance: 0, insertAdvance: 0, badClock: false, failRevokeFamily: false,
     failInsert: false, uncertain: false, postCommitUnknown: false, expireCommit: false, used: false, postMissing: false, postClockFail: false,
     revoked: false, family: false, successor: null, pending: null, commits: 0, rollbacks: 0 };
@@ -48,7 +48,7 @@ function fixture() {
   } };
   const manager = createTransactionManager({ provider, timeoutMs: 1000 });
   const now = jest.fn(() => new Date(t + 365 * 24 * 60 * 60 * 1000));
-  const repo = createTransactionalRotation({ manager, now,
+  const repo = createTransactionalRotation({ manager, now, permitirClienteNoVerificado,
     randomBytes: (n) => Buffer.alloc(n, 8) });
   return { state, user, session, renewal, repo, leases, now };
 }
@@ -71,6 +71,13 @@ test('repartidor verificado renueva transaccionalmente', async () => {
   const result = await f.repo.rotate(old);
   expect(result.ok).toBe(true); expect(result.role).toBe('repartidor');
   expect(f.state.used).toBe(true);
+});
+
+test('candidato permite rotación de cliente no verificado pero no de personal', async () => {
+  const f = fixture(true); f.user.rol = 'cliente'; f.user.correo_verificado_en = null;
+  expect((await f.repo.rotate(old)).ok).toBe(true);
+  const staff = fixture(true); staff.user.rol = 'cajero'; staff.user.correo_verificado_en = null;
+  expect((await staff.repo.rotate(old)).ok).toBe(false);
 });
 
 test('reuso confirma revocación de sesión y familia sin lanzar', async () => {

@@ -48,8 +48,66 @@ function setup(options = {}) {
     consumir: jest.fn(async () => options.consumir || { kind: 'ok', reserva: { id: reservaId, estado: 'consumida' } }),
     consultar: jest.fn(async () => options.consultar || { kind: 'ok', reserva: { id: reservaId, estado: 'liberada' } })
   };
-  return { service: createOrderService({ core, reservas }), state, core, reservas };
+  return { service: createOrderService({ core, reservas, finalizarCarrito: options.finalizarCarrito || null }), state, core, reservas };
 }
+
+const reservaConfirmada = { id: reservaId, estado: 'confirmada',
+  items: [{ productoId: '1', cantidad: 2, precio: '1.60' }] };
+
+test('candidato finaliza compra solo con reserva confirmada obtenida de Catálogo', async () => {
+  const finalizar = jest.fn(async () => ({ repetido: false }));
+  const f = setup({ finalizarCarrito: finalizar, crear: { kind: 'ok', reserva: reservaConfirmada } });
+  await f.service.comprar(actor, input);
+  expect(finalizar).toHaveBeenCalledWith({ clienteId: '9', pedidoId: orderId, reserva: reservaConfirmada });
+  expect(f.state.order.reserva.estado).toBe('confirmado');
+});
+
+test('candidato no inventa confirmación al crear una reserva pendiente', async () => {
+  const finalizar = jest.fn(); const f = setup({ finalizarCarrito: finalizar });
+  await f.service.comprar(actor, input);
+  expect(finalizar).not.toHaveBeenCalled();
+  expect(f.state.order.reserva.estado).toBe('reservado');
+});
+
+test('candidato conserva incertidumbre ante rechazo que puede competir con otro intento', async () => {
+  const finalizar = jest.fn();
+  const f = setup({ finalizarCarrito: finalizar, crear: { kind: 'conflict', code: 'STOCK' } });
+  const result = await f.service.comprar(actor, input);
+  expect(result.uncertain).toBe(true);
+  expect(f.state.order.reserva.estado).toBe('incierto');
+  expect(f.core.transition).not.toHaveBeenCalled();
+  expect(finalizar).not.toHaveBeenCalled();
+});
+
+test('rechazo terminal candidato tampoco libera ni finaliza mientras falte coordinación', async () => {
+  const finalizar = jest.fn();
+  const f = setup({ finalizarCarrito: finalizar, crear: { kind: 'terminal', code: 'STOCK' } });
+  const result = await f.service.comprar(actor, input);
+  expect(result.uncertain).toBe(true);
+  expect(f.state.order.reserva.estado).toBe('incierto');
+  expect(f.core.transition).not.toHaveBeenCalled();
+  expect(finalizar).not.toHaveBeenCalled();
+});
+
+test('reintento y reconciliación consultan Catálogo antes de finalizar', async () => {
+  const finalizar = jest.fn(async () => ({ repetido: true }));
+  const f = setup({ finalizarCarrito: finalizar, repetido: true, intent: 'confirmado',
+    consultar: { kind: 'ok', reserva: reservaConfirmada } });
+  await f.service.comprar(actor, input);
+  await f.service.reconciliar({ id: '2', rol: 'administrador' }, orderId, 'revision');
+  expect(f.reservas.consultar).toHaveBeenCalledTimes(2);
+  expect(finalizar).toHaveBeenCalledTimes(2);
+});
+
+test('fallo o evidencia inconsistente no autoriza limpieza y exige reconciliación', async () => {
+  const finalizar = jest.fn(async () => { throw new Error('commit incierto'); });
+  const f = setup({ finalizarCarrito: finalizar, repetido: true, intent: 'confirmado',
+    consultar: { kind: 'ok', reserva: reservaConfirmada } });
+  await expect(f.service.comprar(actor, input)).rejects.toMatchObject({ code: 'INCIERTO' });
+  f.reservas.consultar.mockResolvedValue({ kind: 'unknown' });
+  await expect(f.service.reconciliar({ id: '2', rol: 'administrador' }, orderId, 'revision')).rejects.toMatchObject({ code: 'INCIERTO' });
+  expect(finalizar).toHaveBeenCalledTimes(1);
+});
 
 test('compra en efectivo reserva con identidad del cliente y motivo determinista', async () => {
   const f = setup();
@@ -69,6 +127,17 @@ test('precio distinto al snapshot libera y cancela sin cobrar ni confirmar', asy
   await expect(f.service.comprar(actor, input)).rejects.toMatchObject({ code: 'PRECIO' });
   expect(f.reservas.liberar).toHaveBeenCalled();
   expect(f.state.order.estado).toBe('cancelado');
+});
+
+test('una reserva con producto duplicado no sustituye otra línea del pedido', async () => {
+  const f = setup({ crear: { kind: 'ok', reserva: { id: reservaId, estado: 'reservada',
+    items: [{ productoId: '1', cantidad: 2, precio: '1.60' },
+      { productoId: '1', cantidad: 2, precio: '1.60' }] } } });
+  f.state.order.items.push({ productoId: '2', nombre: 'Aceite', cantidad: 1, precioCentavos: '200' });
+  await expect(f.service.comprar(actor, input)).rejects.toMatchObject({ code: 'PRECIO' });
+  expect(f.state.order.estado).toBe('cancelado');
+  expect(f.reservas.liberar).toHaveBeenCalledTimes(1);
+  expect(f.core.setIntent).not.toHaveBeenCalledWith(reservaId, expect.anything(), 'reservado');
 });
 
 test('stock insuficiente rechaza y cancela el pedido preparado', async () => {

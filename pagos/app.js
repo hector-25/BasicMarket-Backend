@@ -5,10 +5,36 @@ const { healthRoutes } = require('../routes/health');
 const { notFound, serverError } = require('../middleware/errors');
 const { revisar } = require('./transferencia-reglas');
 
-function createApp({ efectivo = null, transferencia = null, configuracionBancaria = null, resumen = null, authorize = null } = {}) {
+function createApp({ efectivo = null, transferencia = null, configuracionBancaria = null, resumen = null, authorize = null, presencial = null, pedidosAuth = null, catalogoAuth = null, reporteInterno = null } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(healthRoutes('pagos'));
+  if (reporteInterno) app.use(reporteInterno);
+  if (presencial && pedidosAuth && catalogoAuth) {
+    const base = '/api/interno/pagos/ventas-presenciales';
+    const error = (res, e) => {
+      if (e.code === 'INVALIDO') return res.status(400).json({ error: 'Datos inválidos' });
+      if (e.code === 'CONFLICTO' || e.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Conflicto' });
+      return res.status(503).json({ error: 'Resultado por confirmar', incierto: true });
+    };
+    app.post(base, pedidosAuth.middleware, express.json({ limit: '8kb', strict: true }), async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      try { return res.json({ pago: await presencial.cobrar(req.body) }); } catch (e) { return error(res, e); }
+    });
+    app.get(`${base}/:clave`, async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const token = req.get('x-service-token');
+      const pedidos = pedidosAuth.valid(token);
+      const catalogo = !pedidos && catalogoAuth.valid(token);
+      if (!pedidos && !catalogo) return res.status(401).json({ error: 'No autorizado' });
+      try {
+        const pago = await presencial.consultar(req.params.clave);
+        if (!pago) return res.status(404).json({ error: 'No encontrado' });
+        if (catalogo) return res.json({ clave: pago.clave, reservaId: pago.reservaId, estado: pago.estado, irreversible: pago.estado === 'pagado' });
+        return res.json({ pago });
+      } catch (e) { return error(res, e); }
+    });
+  }
   app.use('/api/pagos', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   if (resumen && typeof authorize === 'function') {
     app.get('/api/pagos/resumen', authorize(['administrador']), async (req, res) => {

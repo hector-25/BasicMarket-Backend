@@ -18,10 +18,13 @@ function env(overrides = {}) {
     AUTH_JWT_AUDIENCE: 'basicmarket-web',
     AUTH_CODE_KEY: CODE_KEY,
     AUTH_CODE_KEY_VERSION: '1',
-    AUTH_REGISTRATION_ENABLED: 'true',
+    AUTH_LOCAL_LOOPBACK_ONLY: 'true',
+    AUTH_REGISTRO_CLIENTE_CANDIDATO: 'true',
     DB_REGISTRATION_USER: 'bm_auth_registro',
     DB_REGISTRATION_PASSWORD: 'clave-de-prueba',
     AUTH_DEV_EMAIL_OUTBOX: './.dev-outbox/pruebas.jsonl',
+    AUTH_RECUPERACION_CANDIDATA: 'true',
+    AUTH_VERIFICACION_EMAIL_CANDIDATA: 'true',
     ...overrides
   };
 }
@@ -70,7 +73,7 @@ describe('composición RF-01 del MVP', () => {
         contrasena: 'Clave1234', rol: 'administrador'
       }
     })).resolves.toEqual(expect.objectContaining({ status: 503 }));
-    await expect(service.confirmEmail({ body: { correo: 'ana@example.test', codigo: '12' } })).resolves.toEqual(
+    await expect(service.confirmEmail({ body: { codigo: '12' } })).resolves.toEqual(
       expect.objectContaining({ status: 400 })
     );
     await service.close();
@@ -92,7 +95,7 @@ describe('composición RF-01 del MVP', () => {
   });
 
   it('mantiene el registro cerrado sin identidad de registro', async () => {
-    const service = runtime({ AUTH_REGISTRATION_ENABLED: 'false' });
+    const service = runtime({ AUTH_REGISTRO_CLIENTE_CANDIDATO: 'false' });
     expect(service.registrationEnabled).toBe(false);
     const result = await service.register({
       body: {
@@ -101,6 +104,30 @@ describe('composición RF-01 del MVP', () => {
       }
     });
     expect(result.status).toBe(503);
+    await service.close();
+  });
+
+  it('mantiene recuperación y verificación cerradas sin sus flags', async () => {
+    const service = runtime({ AUTH_RECUPERACION_CANDIDATA: 'false', AUTH_VERIFICACION_EMAIL_CANDIDATA: 'false' });
+    expect((await service.requestRecovery({ body: { correo: 'ana@example.test' } })).status).toBe(503);
+    expect((await service.confirmRecovery({ body: {} })).status).toBe(503);
+    expect((await service.resendEmail({})).status).toBe(503);
+    expect((await service.confirmEmail({ body: { codigo: '123456' } })).status).toBe(503);
+    expect((await service.estadoVerificacion({})).status).toBe(503);
+    await service.close();
+  });
+
+  it('exige CSRF y sesión para la verificación autenticada', async () => {
+    const service = runtime();
+    expect(await service.confirmEmail({ body: { codigo: '123456' } })).toEqual(
+      { status: 403, body: { error: 'Solicitud inválida' } }
+    );
+    expect(await service.resendEmail({})).toEqual(
+      { status: 403, body: { error: 'Solicitud inválida' } }
+    );
+    expect(await service.estadoVerificacion({})).toEqual(
+      { status: 401, body: { error: 'Sesión inválida' } }
+    );
     await service.close();
   });
 

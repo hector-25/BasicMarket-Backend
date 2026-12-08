@@ -60,6 +60,7 @@ function createGatewayProxy({ env = process.env, fetchImpl = fetch } = {}) {
     register: (req, res) => forward(req, res, '/api/auth/register', 'POST'),
     confirmEmail: (req, res) => forward(req, res, '/api/auth/email-verifications/confirm', 'POST'),
     resendEmail: (req, res) => forward(req, res, '/api/auth/email-verifications/resend', 'POST'),
+    verificationStatus: (req, res) => forward(req, res, '/api/auth/email-verifications/status', 'GET'),
     requestRecovery: (req, res) => forward(req, res, '/api/auth/password-recovery/request', 'POST'),
     confirmRecovery: (req, res) => forward(req, res, '/api/auth/password-recovery/confirm', 'POST')
   };

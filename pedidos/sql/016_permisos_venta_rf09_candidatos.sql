@@ -1,0 +1,9 @@
+-- PROPUESTA NO EJECUTADA: requiere 013-015 y 017; revisar permisos efectivos.
+-- Complementa 014; no concede privilegios sobre otras bases ni globales.
+-- GRANT INSERT ON basicmarket_pedidos_mvp.rf09_ventas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT UPDATE (fase,evidencia_reserva,evidencia_pago,resultado) ON basicmarket_pedidos_mvp.rf09_ventas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.rf09_auditoria_venta TO 'bm_pedidos_app'@'127.0.0.1';
+-- SELECT de ventas, operaciones y vista de guardia; UPDATE(estado) de ventas
+-- y UPDATE(estado,resultado) de operaciones están propuestos en 014. SELECT FOR UPDATE requiere
+-- revisar permisos efectivos y triggers con la versión MySQL objetivo. No
+-- ampliar acceso por suposición: validar manualmente en entorno aislado.

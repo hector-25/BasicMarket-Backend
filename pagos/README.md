@@ -3,14 +3,16 @@
 ## Lectura para dashboard RF-08/RF-12
 
 `GET /api/pagos/resumen` devuelve únicamente `{ "pagosConfirmados": 0 }`
-(el número es ilustrativo): cuenta todos los registros de `intento_pago` con
-estado `pagado`, sin paginación ni datos individuales. Solo administrador con
+(el número es ilustrativo): cuenta los registros de `intento_pago` con estado
+`pagado` y también los pagos
+presenciales confirmados, sin paginación ni datos individuales. Solo administrador con
 sesión validada; sin caché. Los errores de sesión, consulta, esquema o resultado
 no se sustituyen por cero. `PAGOS_RESUMEN_ENABLED=true` habilita esta lectura de
 forma independiente del efectivo; está apagada por defecto y comparte la
 configuración y restricciones existentes del pool de Pagos, incluyendo desarrollo
 local y permisos de lectura. No habilita efectivo ni transferencia. El Gateway
-enruta esta lectura y exige el rol administrador. No se requiere migración nueva.
+enruta esta lectura y exige el rol administrador. La selección explícita y sus
+requisitos de migración se detallan en la sección RF-09.
 
 En `Backend/.env.example`, `PAGOS_RESUMEN_ENABLED=false` mantiene la lectura
 deshabilitada. El valor exacto `true` permite crear el pool para esta lectura
@@ -241,3 +243,36 @@ deshabilitada incondicionalmente hasta contar con validación integral y tratami
 seguro; no conectar este componente a entradas de usuarios.
 Un fallo posterior a la creación puede dejar un archivo parcial; no se borra
 automáticamente ningún archivo. Se requiere reconciliación y limpieza manual segura.
+# Candidato RF-09: efectivo presencial
+
+`PAGOS_PRESENCIAL_CANDIDATO` está apagado salvo valor explícito `true`. Las
+rutas internas requieren HMAC de Pedidos; la consulta de evidencia también
+admite HMAC de Catálogo y devuelve datos mínimos. Antes de habilitarlo se debe
+revisar y aplicar manualmente `sql/005-presencial-candidato.sql` y permisos,
+verificar la integración Gateway/Pedidos/Catálogo y probar MySQL real. No se ha
+ejecutado SQL. Un 404 o timeout no demuestra ausencia de cobro; reconciliar con
+la misma clave. El pago registrado no acredita consumo ni venta completada.
+
+El resumen requiere `PAGOS_RESUMEN_ENABLED=true` y consulta ambas tablas en una
+sola sentencia, independientemente de `PAGOS_PRESENCIAL_CANDIDATO`. Ante fallos
+de permisos, conexión u otro error devuelve 503, nunca cero ni un total parcial.
+Si la migración 005 aún no está aplicada y `pago_presencial` no existe, conserva
+el conteo RF-05 solo después de comprobar que `auditoria_pago_presencial` tampoco
+existe o está vacía: la auditoría se inserta en la misma transacción que cada
+pago, por lo que una fila de auditoría sin su pago implica histórico incompleto y
+responde 503. Esta continuidad de RF-05 antes de 005 se probó con dobles; debe
+verificarse en MySQL real antes de habilitar el resumen. No ejecutar SQL sin
+autorización.
+
+El adaptador presencial fija READ COMMITTED antes de la transacción: la
+unicidad de InnoDB serializa los intentos y, tras una colisión, una lectura sin
+`FOR UPDATE` compara la fila confirmada. Pago y auditoría se insertan en la
+misma transacción. Para que la fila pagada sea inmutable frente al servicio,
+revisar manualmente todos los privilegios efectivos y roles de su cuenta:
+SELECT e INSERT en `pago_presencial` y solo INSERT en
+`auditoria_pago_presencial`, sin UPDATE, DELETE ni permisos de DDL,
+TRIGGER o administrativos. Esos privilegios no impiden que una cuenta con INSERT
+cree registros falsos si está comprometida, ni restringen a administradores u
+otras cuentas privilegiadas; controlar y auditar esos accesos por separado.
+Verificar con MySQL real permisos efectivos, aislamiento, concurrencia y commit
+incierto antes de activar. Los tests con dobles no prueban estas garantías.

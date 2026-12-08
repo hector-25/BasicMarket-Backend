@@ -14,6 +14,9 @@ const { createReservas } = require('./reservas');
 const { createLimpieza } = require('./reservas/limpieza');
 const { createReservationsRouter } = require('./reservas/http');
 const { createGuardiaCobro } = require('./reservas/guardia-cobro');
+const { createComposicionPresencial } = require('./reservas/composicion-presencial');
+const { createReporteInterno } = require('./reporte-interno');
+const express = require('express');
 
 const env = process.env;
 const port = readPort(env, 'CATALOGO_PORT', 4002);
@@ -23,18 +26,25 @@ const pool = createCatalogPool(env, mysql.createPool, diagnostic);
 const repository = pool ? createRepository(pool) : null;
 // Frontera interna: sin clave de servicio válida o sin pool, queda cerrada (503).
 const interno = (() => {
-  if (!pool) return null;
+  const router = express.Router();
+  router.use(createComposicionPresencial({ env, pool, gatewayPort: readPort(env, 'GATEWAY_PORT', 4000) }));
+  if (!pool) return router;
+  if (env.REPORTES_ENABLED === 'true') {
+    try { router.use(createReporteInterno({ pool, serviceAuth: createServiceAuth({ key: env.INTERNAL_SERVICE_KEY, service: 'reportes' }) })); } catch (_) { diagnostic('REPORTE', 'NO_INICIALIZADO'); }
+  }
   try {
     const store = createMysqlReservasStore(pool);
-    return createReservationsRouter({
+    router.use(createReservationsRouter({
       reservas: createReservas(store),
+      reservasTerminal: env.RF03_RECHAZO_TERMINAL_CANDIDATO === 'true' ? createReservas(store, { rechazoTerminalCandidato: true }) : null,
       serviceAuth: createServiceAuth({ key: env.INTERNAL_SERVICE_KEY, service: 'pedidos' }),
       limpieza: env.RESERVAS_CLEANUP_ENABLED === 'true' ? createLimpieza({ store }) : null,
       guardiaCobro: env.PAGOS_EFECTIVO_CANDIDATO === 'true' ? createGuardiaCobro({ pool }) : null
-    });
+    }));
+    return router;
   } catch (_) {
     diagnostic('INTERNO', 'NO_INICIALIZADO');
-    return null;
+    return router;
   }
 })();
 const authorize = createAuthorization({ gatewayPort: readPort(env, 'GATEWAY_PORT', 4000),

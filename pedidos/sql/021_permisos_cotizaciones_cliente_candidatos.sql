@@ -1,0 +1,4 @@
+-- PROPUESTA NO EJECUTADA. Revisar cuenta y privilegios efectivos manualmente.
+-- Solo lectura e inserción: no se autoriza modificar ni borrar snapshots.
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.rf03_cotizaciones_cliente TO 'bm_pedidos_app'@'127.0.0.1';
+-- Una futura aprobación necesita diseño de bloqueo, auditoría y permisos propios.

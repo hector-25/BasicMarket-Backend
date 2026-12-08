@@ -6,8 +6,10 @@
 > por defecto, con una opción explícita de demostración LAN descrita abajo. El
 > límite por IP es compartido por todas las solicitudes de esta máquina. No
 > habilitar hasta validar las condiciones de seguridad y el flujo real. El
-> registro público permanece bloqueado. Las secciones históricas no acreditan
-> funcionamiento real ni autorización para emitir credenciales.
+> registro público de clientes está implementado como candidato, pero sigue
+> desactivado (`AUTH_REGISTRO_CLIENTE_CANDIDATO=false`) y sin validar en MySQL
+> real. Las secciones históricas no acreditan funcionamiento real ni autorización
+> para emitir credenciales.
 
 ## Gateway para demostración LAN de desarrollo
 
@@ -70,6 +72,37 @@ se envían mensajes reales ni se muestran códigos en respuestas o consola.
 Instrucciones manuales completas, en orden y sin ejecutar: `base-datos-mvp/COMANDOS-CMD.md`.
 Las secciones siguientes describen la etapa anterior de preparación y bloqueos;
 se conservan como historial y no contradicen el estado MVP descrito aquí.
+
+### Módulo 07 · Notificaciones (RF-07) y repartidores (RF-11)
+
+Servicios candidatos, apagados por defecto. Sin `RF11_REPARTIDORES_CANDIDATA=true`
+la asignación de repartidor responde 503; sin `NOTIFICACIONES_ENABLED=true` el
+servicio de Notificaciones y sus rutas responden 503 y Pedidos no compone el
+cliente de notificaciones.
+
+- **Notificaciones:** servicio independiente en `notificaciones/` (puerto 4005,
+  base `basicmarket_notificaciones_mvp`). Persiste eventos con clave idempotente
+  SHA-256 (pedido+evento+destinatario+canal) y adaptadores de correo/WhatsApp que
+  escriben en `.local/notificaciones-outbox.jsonl` (`simulada`); no envía nada
+  real. Eventos: confirmación, preparación, retiro, reparto, entrega y
+  cancelación. Consulta del cliente: `GET /api/notificaciones`.
+- **Repartidores:** en `pedidos/`, el administrador asigna o reasigna con
+  `POST /api/pedidos/:id/repartidor` a pedidos a domicilio en `confirmado` o
+  `en_preparacion`; la cuenta se valida contra Auth por la puerta interna
+  `GET /api/auth/interno/repartidores/:id` (vía Gateway `/api/interno/auth/...`).
+  El repartidor usa `GET /api/pedidos`, `GET /api/pedidos/:id` y
+  `POST /api/pedidos/:id/estado` con autorización de propiedad.
+- **Migraciones candidatas, no ejecutadas:** `notificaciones/sql/001`–`002` y
+  `pedidos/sql/018`–`019`. Requieren respaldo, revisión, permisos mínimos y
+  autorización humana; no crear cuentas MySQL.
+- **Variables:** `RF11_REPARTIDORES_CANDIDATA`, `NOTIFICACIONES_ENABLED`,
+  `NOTIFICACIONES_PORT`, `NOTIFICACIONES_DB_*`, `NOTIFICACIONES_OUTBOX_FILE`,
+  `INTERNAL_SERVICE_KEY` (ver `.env.example`).
+- **Pruebas:** `tests/repartidores-rf11.test.js`, `tests/repartidores-http.test.js`,
+  `tests/notificaciones-notificador.test.js`, `tests/notificaciones-api.test.js`.
+
+La corrección manual de vistas/funciones de guardia RF-05/RF-09, sin reejecutar
+migraciones, se documenta en `pedidos/CORRECCION-GUARDIAS-RF09.md`.
 
 ---
 

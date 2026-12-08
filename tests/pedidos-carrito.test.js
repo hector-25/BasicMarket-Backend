@@ -72,7 +72,11 @@ test('cliente de catálogo rechaza respuestas inválidas y servicios caídos', a
   await expect(failed('1')).rejects.toThrow();
 });
 test('inserción transaccional destruye conexión ante commit incierto', async () => {
-  const conn = { beginTransaction: jest.fn(), execute: jest.fn(), commit: jest.fn(async () => { throw new Error(); }),
+  const conn = { beginTransaction: jest.fn(), execute: jest.fn(async (sql) => {
+    if (sql.startsWith('SELECT cliente_id')) return [[{ cliente_id: '7' }]];
+    if (sql.startsWith('SELECT pedido_id')) return [[]];
+    return [{ affectedRows: 1 }];
+  }), commit: jest.fn(async () => { throw new Error(); }),
     rollback: jest.fn(), release: jest.fn(), destroy: jest.fn() };
   const repo = createRepository({ getConnection: async () => conn });
   await expect(repo.add('7', '1', 1)).rejects.toThrow();

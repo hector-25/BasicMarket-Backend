@@ -19,6 +19,7 @@ const invalid = (res) => res.status(400).json({ error: 'Datos inválidos' });
 const STATUS = Object.freeze({
   DENEGADO: 403, NO_EXISTE: 404, INVALIDO: 400, CARRITO: 409, CUPON: 409, METODO: 409,
   PRECIO: 409, STOCK: 409, RESERVA: 409, TRANSICION: 409, VENCIDA: 409, CONFLICTO: 409,
+  SIN_REPARTIDOR: 409, PAGO_PENDIENTE: 409,
   CANCELACION_BLOQUEADA: 409, INCIERTO: 503, NO_DISPONIBLE: 503, INVARIANTE: 503, COMMIT_UNKNOWN: 503
 });
 const MESSAGE = Object.freeze({
@@ -27,6 +28,8 @@ const MESSAGE = Object.freeze({
   PRECIO: 'El precio cambió. Revisa tu carrito', STOCK: 'Producto no disponible',
   RESERVA: 'La reserva no está disponible', TRANSICION: 'Transición no permitida',
   VENCIDA: 'La reserva venció', CONFLICTO: 'Conflicto', INCIERTO: 'Resultado por confirmar',
+  SIN_REPARTIDOR: 'Asigna un repartidor habilitado antes de despachar o entregar el pedido.',
+  PAGO_PENDIENTE: 'Registra el pago del pedido antes de confirmar la entrega.',
   CANCELACION_BLOQUEADA: 'No se puede cancelar: el pedido ya tiene un cobro registrado. ' +
     'Confirma la entrega o revisa el pago con el administrador.'
 });
@@ -62,13 +65,19 @@ function orderView(order, role) {
   base.clienteId = order.clienteId;
   base.reserva = order.reserva;
   base.historial = order.historial;
+  // Estado del cobro para el personal y el repartidor: permite saber si la
+  // entrega está habilitada sin exponer el actor ni el intento internos.
+  if (Object.hasOwn(order, 'cobroEstado')) base.cobroEstado = order.cobroEstado;
+  if (Object.hasOwn(order, 'repartidorId')) base.repartidorId = order.repartidorId;
+  if (Array.isArray(order.asignaciones)) base.asignaciones = order.asignaciones;
   return base;
 }
 
-function createApp({ repository, catalog, orders, configuracion = null, authorize = createAuthorization(), cobroInterno = null, pagosAuth = null } = {}) {
+function createApp({ repository, catalog, orders, configuracion = null, authorize = createAuthorization(), cobroInterno = null, pagosAuth = null, cotizacionPresencial = null, cotizacionCliente = null, cajaRf09 = null, guardiaPresencialAuth = null, guardiaPresencial = null, ventaPresencial = null, repartidorRf11 = false, reporteInterno = null } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(healthRoutes('pedidos'));
+  if (reporteInterno) app.use(reporteInterno);
   app.use('/api/pedidos/configuracion', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
@@ -78,6 +87,15 @@ function createApp({ repository, catalog, orders, configuracion = null, authoriz
     next();
   });
   app.use(express.json({ limit: '8kb', strict: true }));
+  if (guardiaPresencialAuth && typeof guardiaPresencialAuth.middleware === 'function') {
+    app.get('/api/pedidos/interno/ventas-presenciales/:clave/guardia', guardiaPresencialAuth.middleware, async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      try {
+        if (!guardiaPresencial) throw new Error('No disponible');
+        return res.json({ guardia: await guardiaPresencial(req.params.clave) });
+      } catch (_) { return res.status(503).json({ error: 'Resultado por confirmar', incierto: true }); }
+    });
+  }
   if (cobroInterno && pagosAuth && typeof pagosAuth.middleware === 'function') {
     const internal = (fn) => async (req, res) => {
       res.set('Cache-Control', 'no-store');
@@ -95,17 +113,35 @@ function createApp({ repository, catalog, orders, configuracion = null, authoriz
   }
   const read = authorize(['cliente']);
   const write = authorize(['cliente'], true);
-  const userRead = authorize(['cliente', 'administrador', 'cajero']);
+  const userRead = authorize(['cliente', 'administrador', 'cajero', 'repartidor']);
   const cancelWrite = authorize(['cliente', 'administrador'], true);
-  const staffWrite = authorize(['administrador', 'cajero'], true);
+  const staffWrite = authorize(['administrador', 'cajero', 'repartidor'], true);
   const adminWrite = authorize(['administrador'], true);
   const adminRead = authorize(['administrador']);
+  const cajeroWrite = authorize(['cajero'], true);
+  // La emisión no reserva: aprobación y recuperación siguen cerradas hasta
+  // disponer de coordinación durable y revalidación transaccional.
+  const candidatoCerrado = (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    return unavailable(res);
+  };
+  app.post('/api/pedidos/cotizaciones', write, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (typeof cotizacionCliente !== 'function') return unavailable(res);
+    try {
+      const { snapshot, estado, vigenteHasta } = await cotizacionCliente(req.catalogoActor, req.body);
+      return res.status(201).json({ cotizacion: { ...snapshot, estado, vigenteHasta } });
+    } catch (error) { return reject(res, error); }
+  });
+  app.post('/api/pedidos/cotizaciones/:id/aprobar', write, candidatoCerrado);
+  app.get('/api/pedidos/intentos/:clave', read, candidatoCerrado);
   const run = (fn) => async (req, res) => {
     try {
       if (!repository || typeof catalog !== 'function') return unavailable(res);
       return await fn(req, res, req.catalogoActor.id);
     } catch (error) {
       if (error && error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Conflicto' });
+      if (error && error.code === 'CONFLICTO') return res.status(409).json({ error: 'Conflicto' });
       return unavailable(res);
     }
   };
@@ -124,6 +160,43 @@ function createApp({ repository, catalog, orders, configuracion = null, authoriz
   // Servicio de pedidos cerrado: responde 503 antes de exigir sesión, igual que
   // el resto del módulo cuando la configuración está incompleta.
   const orderReady = (req, res, next) => orders ? next() : unavailable(res);
+
+  const cajaRead = authorize(['cajero', 'administrador']);
+  const cajeroRead = authorize(['cajero']);
+  const cajaReady = (req, res, next) => { res.set('Cache-Control', 'no-store'); return cajaRf09 ? next() : unavailable(res); };
+  const cajaRun = (fn) => async (req, res) => {
+    try { return res.json(await fn(req.catalogoActor, req)); } catch (error) { return reject(res, error); }
+  };
+  app.post('/api/pedidos/cajas', cajaReady, cajeroWrite, cajaRun((a, req) => cajaRf09.abrir(a, req.body)));
+  app.get('/api/pedidos/cajas/actual', cajaReady, cajeroRead, cajaRun((a) => cajaRf09.actual(a)));
+  app.get('/api/pedidos/cajas', cajaReady, adminRead, cajaRun((a) => cajaRf09.listar(a)));
+  app.post('/api/pedidos/cajas/:id/cierre', cajaReady, cajeroWrite, cajaRun((a, req) => cajaRf09.cerrar(a, req.params.id, req.body)));
+  app.get('/api/pedidos/cajas/:id/ventas', cajaReady, cajaRead, cajaRun((a, req) => cajaRf09.ventas(a, req.params.id)));
+  app.get('/api/pedidos/operaciones/:clave', cajaReady, cajeroRead, cajaRun((a, req) => cajaRf09.operacion(a, req.params.clave)));
+  app.post('/api/pedidos/operaciones/:clave/reconciliar', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    return ventaPresencial && typeof ventaPresencial.reconciliar === 'function' ? next() : unavailable(res);
+  }, cajeroWrite, async (req, res) => {
+    if (!UUID.test(req.params.clave) || !exact(req.body, [])) return invalid(res);
+    try { return res.json(await ventaPresencial.reconciliar(req.catalogoActor, req.params.clave)); }
+    catch (error) { return reject(res, error); }
+  });
+
+  // Cotización informativa: no reserva ni confirma precio para una venta.
+  app.post('/api/pedidos/ventas-presenciales/cotizacion', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    return cotizacionPresencial ? next() : unavailable(res);
+  }, cajeroWrite, async (req, res) => {
+    try { return res.json({ cotizacion: await cotizacionPresencial(req.catalogoActor, req.body) }); }
+    catch (error) { return reject(res, error); }
+  });
+  app.post('/api/pedidos/ventas-presenciales', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    return ventaPresencial ? next() : unavailable(res);
+  }, cajeroWrite, async (req, res) => {
+    try { return res.json(await ventaPresencial.avanzar(req.catalogoActor, req.body)); }
+    catch (error) { return reject(res, error); }
+  });
 
   app.get('/api/pedidos/resumen', adminRead, async (req, res) => {
     try {
@@ -223,6 +296,19 @@ function createApp({ repository, catalog, orders, configuracion = null, authoriz
   app.get('/api/pedidos', orderReady, userRead, orderRun(async (req, res, actor) => {
     const items = await orders.listar(actor);
     return res.set('Cache-Control', 'no-store').json({ items });
+  }));
+
+  // Asignación/reasignación de repartidor. Solo administrador; Auth confirma
+  // que la cuenta destino es un repartidor habilitado.
+  app.post('/api/pedidos/:id/repartidor', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    return repartidorRf11 && orders && typeof orders.asignar === 'function' ? next() : unavailable(res);
+  }, adminWrite, orderRun(async (req, res, actor) => {
+    if (!UUID.test(req.params.id) || !exact(req.body, ['repartidorId', 'motivo']) ||
+        typeof req.body.repartidorId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(req.body.repartidorId) ||
+        !text(req.body.motivo, 500)) return invalid(res);
+    const result = await orders.asignar(actor, req.params.id, req.body.repartidorId, req.body.motivo);
+    return res.json({ asignacion: result });
   }));
 
   app.get('/api/pedidos/:id', orderReady, userRead, orderRun(async (req, res, actor) => {

@@ -8,8 +8,8 @@ const admin = { id: '10', rol: 'administrador' };
 const cliente = { id: '9', rol: 'cliente' };
 
 // Simula el bloqueo por fila y rollback, no reemplaza una prueba de InnoDB.
-function fixture({ commitUnknown = false } = {}) {
-  let state = { estado: 'confirmado', metodoPago: 'efectivo', totalCentavos: '250', clienteId: '9', modalidad: 'retiro', intentoId: null, cobroEstado: null, cobroActorId: null };
+function fixture({ commitUnknown = false, estado = 'confirmado', modalidad = 'retiro' } = {}) {
+  let state = { estado, metodoPago: 'efectivo', totalCentavos: '250', clienteId: '9', modalidad, intentoId: null, cobroEstado: null, cobroActorId: null };
   let queue = Promise.resolve();
   const audit = [];
   const pool = { getConnection: async () => {
@@ -79,7 +79,7 @@ test('incertidumbre es durable, idempotente y no libera para cancelar ni entrega
   await f.core.barreraPago(admin, orderId, intentoId, 'incierto', 'resultado desconocido');
   expect(await f.core.barreraPago(admin, orderId, intentoId, 'incierto', 'reintento')).toMatchObject({ estado: 'incierto', repetido: true });
   await expect(f.core.transition(admin, orderId, 'cancelar', 'solicitud')).rejects.toMatchObject({ code: 'CANCELACION_BLOQUEADA' });
-  await expect(f.core.transition(admin, orderId, 'entregar', 'solicitud')).rejects.toMatchObject({ code: 'CONFLICTO' });
+  await expect(f.core.transition(admin, orderId, 'entregar', 'solicitud')).rejects.toMatchObject({ code: 'PAGO_PENDIENTE' });
   expect(f.audit).toHaveLength(2);
 });
 
@@ -102,6 +102,15 @@ test('registro definitivo es idempotente y bloquea cancelación pero no entrega'
   await expect(f.core.transition(cliente, orderId, 'cancelar', 'solicitud')).rejects.toMatchObject({ code: 'CANCELACION_BLOQUEADA' });
   await f.core.transition(admin, orderId, 'preparar', 'preparar');
   await f.core.transition(admin, orderId, 'listo', 'listo');
+  await expect(f.core.transition(admin, orderId, 'entregar', 'entrega')).resolves.toMatchObject({ estado: 'entregado' });
+  expect(f.audit.filter((a) => a[2] === 'cobro_registrado')).toHaveLength(1);
+});
+
+test('cobro durante reparto permite entregar una vez confirmado', async () => {
+  const f = fixture({ estado: 'en_reparto', modalidad: 'domicilio' });
+  await expect(f.core.transition(admin, orderId, 'entregar', 'pendiente')).rejects.toMatchObject({ code: 'PAGO_PENDIENTE' });
+  await f.core.barreraPago(admin, orderId, intentoId, 'adquirir', 'cobro');
+  await f.core.barreraPago(admin, orderId, intentoId, 'registrar', 'cobro verificado');
   await expect(f.core.transition(admin, orderId, 'entregar', 'entrega')).resolves.toMatchObject({ estado: 'entregado' });
   expect(f.audit.filter((a) => a[2] === 'cobro_registrado')).toHaveLength(1);
 });

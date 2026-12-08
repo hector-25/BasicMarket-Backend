@@ -13,6 +13,8 @@ function createLimpieza({ store, actorSistema = 'sistema_vencimientos' } = {}) {
   async function liberarVencidas({ limite = 50 } = {}) {
     if (!Number.isInteger(limite) || limite < 1 || limite > 200) throw new Error('Límite inválido');
     return store.transaction(async (tx) => {
+      // El puerto excluye marcadores antes del límite y los relee bajo el lock
+      // de cada reserva; un esquema o una lectura inciertos abortan el lote.
       const ids = await tx.lockExpired(limite);
       let liberadas = 0;
       for (const id of ids) {

@@ -1,0 +1,27 @@
+-- DOCUMENTACIÓN CANDIDATA; NO EJECUTAR. El DBA debe revisar cuentas reales,
+-- permisos efectivos y ámbito por columna antes de autorizar cualquier GRANT.
+-- Catálogo (cuenta propia): SELECT productos(id,codigo,nombre,activo,stock_minimo),
+-- inventario(producto_id,disponible,reservado).
+-- Pedidos (cuenta propia): SELECT pedidos(id,estado,modalidad,metodo_pago,total_centavos,creado_en),
+-- rf09_ventas(id,caja_id,estado,total_centavos,creada_en),
+-- rf09_cajas(id,cajero_id,estado,saldo_inicial,abierta_en,cerrada_en),
+-- rf09_operaciones(tipo,estado,resultado). Requiere esquema RF-09 013-017.
+-- Pagos (cuenta propia): SELECT intento_pago(id,pedido_id,metodo,importe_centavos,estado),
+-- auditoria_pago(intento_id,accion,creado_en),
+-- pago_presencial(id,venta_id,clave,importe_centavos,estado),
+-- auditoria_pago_presencial(clave,accion,creado_en). Requiere pagos/sql/005.
+-- Reportes (cuenta propia): INSERT auditoria_reportes(actor_id,accion,desde,hasta,ocurrido_en).
+-- Ninguna cuenta recibe acceso directo a la base de otro servicio.
+-- Ejemplos para revisión manual únicamente; nombres y host son candidatos.
+-- No descomentar ni ejecutar sin aprobación humana y verificación de privilegios efectivos.
+-- GRANT SELECT (id,codigo,nombre,activo,stock_minimo) ON basicmarket_catalogo_mvp.productos TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT (producto_id,disponible,reservado) ON basicmarket_catalogo_mvp.inventario TO 'bm_catalogo_app'@'127.0.0.1';
+-- GRANT SELECT (id,estado,modalidad,metodo_pago,total_centavos,creado_en) ON basicmarket_pedidos_mvp.pedidos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT (id,caja_id,estado,total_centavos,creada_en) ON basicmarket_pedidos_mvp.rf09_ventas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT (id,cajero_id,estado,saldo_inicial,abierta_en,cerrada_en) ON basicmarket_pedidos_mvp.rf09_cajas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT (tipo,estado,resultado) ON basicmarket_pedidos_mvp.rf09_operaciones TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT (id,pedido_id,metodo,importe_centavos,estado) ON basicmarket_pagos_mvp.intento_pago TO 'bm_pagos_app'@'127.0.0.1';
+-- GRANT SELECT (intento_id,accion,creado_en) ON basicmarket_pagos_mvp.auditoria_pago TO 'bm_pagos_app'@'127.0.0.1';
+-- GRANT SELECT (id,venta_id,clave,importe_centavos,estado) ON basicmarket_pagos_mvp.pago_presencial TO 'bm_pagos_app'@'127.0.0.1';
+-- GRANT SELECT (clave,accion,creado_en) ON basicmarket_pagos_mvp.auditoria_pago_presencial TO 'bm_pagos_app'@'127.0.0.1';
+-- GRANT INSERT (actor_id,accion,desde,hasta,ocurrido_en) ON basicmarket_reportes_mvp.auditoria_reportes TO 'bm_reportes_app'@'127.0.0.1';

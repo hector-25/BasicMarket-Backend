@@ -17,6 +17,11 @@ function subtotal(items) {
   }, 0n);
 }
 
+function descuentoCupon(subtotalCentavos, porcentaje) {
+  if (typeof subtotalCentavos !== 'bigint' || subtotalCentavos < 0n || !Number.isInteger(porcentaje) || porcentaje < 1 || porcentaje > 100) throw new TypeError('Cupón inválido');
+  return (subtotalCentavos * BigInt(porcentaje) + 50n) / 100n;
+}
+
 // El reloj autoritativo debe obtenerse de la base de datos al persistir la reserva.
 function duracionReserva(metodo) {
   switch (metodo) {
@@ -27,4 +32,4 @@ function duracionReserva(metodo) {
   }
 }
 
-module.exports = { centavos, subtotal, duracionReserva };
+module.exports = { centavos, subtotal, duracionReserva, descuentoCupon };

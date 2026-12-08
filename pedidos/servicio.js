@@ -1,16 +1,41 @@
 'use strict';
 
-const { centavos } = require('./reglas');
+const { centavos, descuentoCupon } = require('./reglas');
+const { reservaCoincide } = require('./reserva-carrito-verificacion');
 
 // Orquestación del pedido en efectivo. No hay pagos: la confirmación de efectivo
 // significa que el personal recibió el pedido, no que un cobro fue simulado.
 function failure(code) { const e = new Error('Operación no disponible'); e.code = code; return e; }
 
-function createOrderService({ core, reservas } = {}) {
+function createOrderService({ core, reservas, notificador = null, repartidorClient = null, finalizarCarrito = null } = {}) {
   if (!core || typeof core.prepare !== 'function' || typeof core.readOrder !== 'function' ||
       !reservas || typeof reservas.crear !== 'function') throw new Error('Configuración inválida');
+  if (finalizarCarrito !== null && (typeof finalizarCarrito !== 'function' || typeof reservas.consultar !== 'function')) throw new Error('Configuración inválida');
   const motivoReserva = (orderId) => `pedido:${orderId}`;
   const abiertos = ['preparado', 'incierto', 'reservado', 'confirmado', 'liberacion_pendiente'];
+  const EVENTO = Object.freeze({ confirmar: 'pedido_confirmado', preparar: 'pedido_en_preparacion',
+    listo: 'pedido_listo_retiro', reparto: 'pedido_en_reparto', entregar: 'pedido_entregado',
+    cancelar: 'pedido_cancelado' });
+
+  // Solo admite una respuesta interna ya recibida de Catálogo, nunca datos del
+  // cliente. No interpreta una reserva «reservada» como confirmación humana.
+  async function finalizarSiConfirmada(order, result) {
+    if (!finalizarCarrito) return;
+    if (!result || result.kind !== 'ok' || !result.reserva || result.reserva.estado !== 'confirmada' ||
+        !reservaCoincide(order, result.reserva)) throw failure('INCIERTO');
+    try {
+      await finalizarCarrito({ clienteId: order.clienteId, pedidoId: order.id, reserva: result.reserva });
+    } catch (_) { throw failure('INCIERTO'); }
+  }
+
+  // Notificación best-effort: el pedido ya quedó confirmado en MySQL y un fallo
+  // del servicio de Notificaciones no puede revertirlo ni retrasar la respuesta.
+  function avisar(action, order) {
+    if (!notificador || typeof notificador.notificar !== 'function' || !order || !EVENTO[action]) return;
+    Promise.resolve()
+      .then(() => notificador.notificar({ evento: EVENTO[action], pedidoId: order.id, clienteId: order.clienteId }))
+      .catch(() => { /* fallo aislado: no altera el pedido */ });
+  }
 
   async function liberar(orderId, reservaId, actor, motivo) {
     // Solo un pedido durablemente cancelado puede liberar; no confiar en el
@@ -45,9 +70,14 @@ function createOrderService({ core, reservas } = {}) {
     const result = await reservas.crear({ id: intent.reservaId, actorId: order.clienteId,
       motivo: motivoReserva(order.id), metodo: 'efectivo', items });
     if (result.kind === 'ok') {
+      if (finalizarCarrito && (!result.reserva || !['reservada', 'confirmada', 'liberada', 'consumida'].includes(result.reserva.estado) ||
+          !Array.isArray(result.reserva.items))) throw failure('INCIERTO');
       // El precio y la cantidad autoritativos son los que devolvió Catálogo bajo lock.
+      const vistos = new Set();
       const mismatch = result.reserva.id !== intent.reservaId ||
         result.reserva.items.length !== order.items.length || result.reserva.items.some((item) => {
+        if (!item || vistos.has(item.productoId)) return true;
+        vistos.add(item.productoId);
         const snapshot = order.items.find((value) => value.productoId === item.productoId);
         if (!snapshot || item.cantidad !== snapshot.cantidad) return true;
         try { return centavos(item.precio) !== BigInt(snapshot.precioCentavos); } catch (_) { return true; }
@@ -72,10 +102,19 @@ function createOrderService({ core, reservas } = {}) {
         throw failure('RESERVA');
       }
       const target = result.reserva.estado === 'confirmada' ? 'confirmado' : 'reservado';
+      if (finalizarCarrito && target === 'confirmado' && !reservaCoincide(order, result.reserva)) throw failure('INCIERTO');
       if (!await core.setIntent(intent.reservaId, ['preparado', 'incierto'], target)) throw failure('INVARIANTE');
+      if (finalizarCarrito && target === 'confirmado') await finalizarSiConfirmada(order, result);
       return { order: await core.readOrder(order.id), uncertain: false };
     }
-    if (result.kind === 'conflict' || result.kind === 'invalid') {
+    if (result.kind === 'terminal' || result.kind === 'conflict' || result.kind === 'invalid') {
+      // Un rechazo no demuestra que otro reintento en vuelo no vaya a crear la
+      // misma reserva después; incluso el rechazo terminal no basta para cerrar
+      // las carreras de cancelación y limpieza. Conservar el marcador.
+      if (finalizarCarrito) {
+        try { await core.markUncertain(intent.reservaId); } catch (_) { /* conserva marcador */ }
+        return { order: await core.readOrder(order.id), uncertain: true };
+      }
       // No se creó reserva: el pedido preparado se cancela y no se cobra nada.
       await core.transition(actor, order.id, 'cancelar', result.code === 'STOCK' ? 'sin_existencias' : 'reserva_rechazada');
       await core.setIntent(intent.reservaId, ['preparado', 'incierto'], 'rechazado');
@@ -99,6 +138,9 @@ function createOrderService({ core, reservas } = {}) {
         }
         order = await core.readOrder(prepared.pedidoId);
       }
+      if (finalizarCarrito && order.estado !== 'cancelado' && order.reserva && order.reserva.estado === 'confirmado') {
+        await finalizarSiConfirmada(order, await reservas.consultar(order.reserva.reservaId));
+      }
       return { order, repetido: true };
     }
     const result = await reservar(actor, order);
@@ -111,9 +153,12 @@ function createOrderService({ core, reservas } = {}) {
     const intent = order.reserva;
     if (!intent) throw failure('RESERVA');
     if (intent.estado === 'confirmado') {
+      if (finalizarCarrito) await finalizarSiConfirmada(order, await reservas.consultar(intent.reservaId));
       // La reserva ya estaba confirmada y solo falta avanzar el pedido.
       const transition = await core.transition(actor, order.id, 'confirmar', motivo);
-      return { order: await core.readOrder(order.id), transition };
+      const current = await core.readOrder(order.id);
+      avisar('confirmar', current);
+      return { order: current, transition };
     }
     if (intent.estado !== 'reservado') throw failure('RESERVA');
     const result = await reservas.confirmar(intent.reservaId, { actorId: actor.id, motivo });
@@ -123,7 +168,10 @@ function createOrderService({ core, reservas } = {}) {
     try {
       const transition = await core.transition(actor, order.id, 'confirmar', motivo);
       if (!await core.setIntent(intent.reservaId, ['reservado'], 'confirmado')) throw failure('INCIERTO');
-      return { order: await core.readOrder(order.id), transition };
+      const current = await core.readOrder(order.id);
+      if (finalizarCarrito) await finalizarSiConfirmada(current, result);
+      avisar('confirmar', current);
+      return { order: current, transition };
     } catch (error) {
       // Otra confirmación pudo completar la transición (o el commit ser
       // incierto). Liberar aquí podría quitar stock a un pedido confirmado o
@@ -137,13 +185,17 @@ function createOrderService({ core, reservas } = {}) {
     const transition = await core.transition(actor, order.id, 'cancelar', motivo);
     const intent = transition.reserva;
     if (!intent || !abiertos.includes(intent.estado)) {
-      return { order: await core.readOrder(order.id), transition, releasePending: false };
+      const current = await core.readOrder(order.id);
+      avisar('cancelar', current);
+      return { order: current, transition, releasePending: false };
     }
     const released = await liberar(order.id, intent.reservaId, actor, 'cancelacion');
     if (!released) {
       await core.setIntent(intent.reservaId, ['preparado', 'incierto', 'reservado', 'confirmado'], 'liberacion_pendiente');
     }
-    return { order: await core.readOrder(order.id), transition, releasePending: !released };
+    const current = await core.readOrder(order.id);
+    avisar('cancelar', current);
+    return { order: current, transition, releasePending: !released };
   }
 
   async function avanzar(actor, orderId, action, motivo) {
@@ -152,6 +204,14 @@ function createOrderService({ core, reservas } = {}) {
     if (action === 'confirmar') return confirmar(actor, order, motivo);
     if (action === 'cancelar') return cancelar(actor, order, motivo);
     if (!['preparar', 'listo', 'reparto', 'entregar'].includes(action)) throw failure('INVALIDO');
+    // Antes de despachar se comprueba de nuevo contra Auth que el repartidor
+    // asignado siga habilitado. Un timeout no se interpreta como habilitado.
+    if (action === 'reparto' && repartidorClient) {
+      if (!order.repartidorId) throw failure('SIN_REPARTIDOR');
+      const verification = await repartidorClient.habilitado(order.repartidorId);
+      if (verification.kind === 'unknown') throw failure('INCIERTO');
+      if (verification.kind !== 'ok' || verification.habilitado !== true) throw failure('SIN_REPARTIDOR');
+    }
     const intent = order.reserva;
     // Ninguna preparación ni entrega sin una reserva de efectivo confirmada.
     if (!intent || intent.estado !== 'confirmado') throw failure('RESERVA');
@@ -165,7 +225,20 @@ function createOrderService({ core, reservas } = {}) {
         await core.note(orderId, actor.id, 'consumo_pendiente', 'resultado_no_verificado');
       }
     }
-    return { order: await core.readOrder(orderId), transition, consumePending };
+    const current = await core.readOrder(orderId);
+    avisar(action, current);
+    return { order: current, transition, consumePending };
+  }
+
+  // Valida en Auth que la cuenta sea un repartidor habilitado antes de escribir
+  // la asignación. El ID enviado por el administrador nunca se confía solo.
+  async function asignar(actor, orderId, repartidorId, motivo) {
+    if (!repartidorClient || typeof repartidorClient.habilitado !== 'function') throw failure('NO_DISPONIBLE');
+    if (!actor || actor.rol !== 'administrador') throw failure('DENEGADO');
+    const verification = await repartidorClient.habilitado(repartidorId);
+    if (verification.kind === 'unknown') throw failure('INCIERTO');
+    if (verification.kind !== 'ok' || verification.habilitado !== true) throw failure('DENEGADO');
+    return core.asignarRepartidor(actor, orderId, repartidorId, motivo);
   }
 
   async function reconciliar(actor, orderId, motivo) {
@@ -180,6 +253,10 @@ function createOrderService({ core, reservas } = {}) {
         if (!released) await core.setIntent(intent.reservaId, ['preparado', 'incierto', 'reservado', 'confirmado'], 'liberacion_pendiente');
       }
       return { order: await core.readOrder(orderId), accion: 'liberar' };
+    }
+    if (finalizarCarrito && intent.estado === 'confirmado') {
+      const evidencia = await reservas.consultar(intent.reservaId);
+      await finalizarSiConfirmada(order, evidencia);
     }
     if (['preparado', 'incierto'].includes(intent.estado)) {
       await reservar(actor, order);
@@ -200,6 +277,7 @@ function createOrderService({ core, reservas } = {}) {
         return { order: await core.readOrder(orderId), accion: 'confirmacion_pendiente' };
       }
       if (!await core.setIntent(current.reservaId, ['reservado'], 'confirmado')) throw failure('INCIERTO');
+      if (finalizarCarrito) await finalizarSiConfirmada(await core.readOrder(orderId), result);
       return { order: await core.readOrder(orderId), accion: 'confirmar' };
     }
     return { order, accion: 'ninguna' };
@@ -210,7 +288,7 @@ function createOrderService({ core, reservas } = {}) {
     const coupon = await core.coupon(codigo);
     if (!coupon) throw failure('CUPON');
     if (await core.couponUsed(actor.id, coupon.id)) throw failure('CUPON');
-    const descuento = (BigInt(preview.subtotalCentavos) * BigInt(coupon.porcentaje) + 50n) / 100n;
+    const descuento = descuentoCupon(BigInt(preview.subtotalCentavos), coupon.porcentaje);
     const total = BigInt(preview.subtotalCentavos) - descuento;
     return { codigo, porcentaje: coupon.porcentaje, subtotalCentavos: preview.subtotalCentavos,
       descuentoCentavos: descuento.toString(), totalCentavos: total.toString(), items: preview.items };
@@ -219,11 +297,12 @@ function createOrderService({ core, reservas } = {}) {
   // Autorización de lectura independiente de la del Gateway: un cliente solo
   // ve su pedido y el cajero solo pedidos de retiro.
   async function ver(actor, orderId) {
-    if (!actor || !['cliente', 'administrador', 'cajero'].includes(actor.rol)) throw failure('DENEGADO');
+    if (!actor || !['cliente', 'administrador', 'cajero', 'repartidor'].includes(actor.rol)) throw failure('DENEGADO');
     const order = await core.readOrder(orderId);
     if (!order) return null;
     if (actor.rol === 'cliente' && order.clienteId !== actor.id) throw failure('DENEGADO');
     if (actor.rol === 'cajero' && order.modalidad !== 'retiro') throw failure('DENEGADO');
+    if (actor.rol === 'repartidor' && order.repartidorId !== actor.id) throw failure('DENEGADO');
     return order;
   }
 
@@ -232,10 +311,11 @@ function createOrderService({ core, reservas } = {}) {
     if (actor.rol === 'cliente') return core.listOrders({ clienteId: actor.id });
     if (actor.rol === 'cajero') return core.listOrders({ modalidad: 'retiro' });
     if (actor.rol === 'administrador') return core.listOrders({});
+    if (actor.rol === 'repartidor') return core.listOrders({ repartidorId: actor.id });
     throw failure('DENEGADO');
   }
 
-  return Object.freeze({ comprar, avanzar, reconciliar, cupon, ver, listar });
+  return Object.freeze({ comprar, avanzar, reconciliar, cupon, ver, listar, asignar });
 }
 
 module.exports = { createOrderService };

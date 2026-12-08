@@ -1,0 +1,3 @@
+-- PROPUESTA NO EJECUTADA: revisar cuenta, esquema y permisos efectivos.
+-- GRANT SELECT, INSERT, DELETE ON basicmarket_pedidos_mvp.rf03_compra_carrito_activa TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.rf03_limpiezas_carrito TO 'bm_pedidos_app'@'127.0.0.1';

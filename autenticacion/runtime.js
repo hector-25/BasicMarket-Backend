@@ -7,6 +7,7 @@ const { createPoolFromEnv } = require('./repositories/pool');
 const { createSessionsRepository } = require('./repositories/sessions');
 const { createAuditRepository } = require('./repositories/audit');
 const { createRegistrationRepository, DuplicateEmailError } = require('./repositories/registration');
+const { createRegistrationLimit } = require('./repositories/registration-limit');
 const { createVerificationRepository } = require('./repositories/verification');
 const { createRecoveryRepository } = require('./repositories/recovery');
 const { validate: validateLogin } = require('./services/login');
@@ -17,18 +18,19 @@ const { createSessionService } = require('./services/session-service');
 const { createSessionAccessToken } = require('./services/access-token');
 const { createCodeTokens } = require('./services/code-tokens');
 const { createDevMailer } = require('./services/dev-mailer');
+const { createCorreoInterno } = require('./services/correo-interno');
+const { readPort } = require('../config/port');
 const { createCookies } = require('./http/cookies');
 const { createCsrf } = require('./http/csrf');
 const { BCRYPT_COST, SESSION_MAX_MS } = require('./config/security');
 const { createUsuariosAdmin } = require('./usuarios-admin');
 const { createUsuariosEscritura } = require('./usuarios-escritura');
+const { createRepartidoresInterno } = require('./repartidores-interno');
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_KEYS = 'correo';
-const CONFIRM_KEYS = 'codigo,correo';
 const RECOVERY_KEYS = 'codigo,contrasena,correo';
 const REGISTER_KEYS = 'apellido,contrasena,correo,nombre,telefono';
-const RECOVERY_SECRET = /^[A-Za-z0-9_-]{43}$/;
 const CODE = /^[0-9]{6}$/;
 const UNAVAILABLE = { error: 'Servicio no disponible' };
 const INVALID = { error: 'Datos inválidos' };
@@ -114,27 +116,45 @@ function createAuthRuntime(env = process.env, dependencies = {}) {
       createPasswordVerifier({ dummyHash: bcrypt.hashSync(crypto.randomBytes(32).toString('base64url'), BCRYPT_COST) });
     // Solo una composición transaccional explícita permite procesar login o
     // renovar. El servidor no inyecta manager hasta validar MySQL y la IP.
+    const registrationEnabled = env.AUTH_REGISTRO_CLIENTE_CANDIDATO === 'true' &&
+      env.NODE_ENV === 'development' && env.AUTH_LOCAL_LOOPBACK_ONLY === 'true';
     const transactional = dependencies.transactionManager ? createTransactionalRuntime({
       manager: dependencies.transactionManager, attemptsKey: key(env.AUTH_ATTEMPTS_KEY),
       passwordVerifier, tokens, sessions: sessionsRepository,
-      canonicalizeIp: dependencies.canonicalizeIp, now: () => now().getTime()
+      canonicalizeIp: dependencies.canonicalizeIp, now: () => now().getTime(),
+      permitirClienteNoVerificado: registrationEnabled
     }) : null;
     const sessions = createSessionService({ sessions: sessionsRepository, tokens,
-      rotation: transactional && transactional.rotation, now });
+      rotation: transactional && transactional.rotation, now, permitirClienteNoVerificado: registrationEnabled });
 
     const cookies = createCookies({ env });
     const csrf = createCsrf();
     const codes = codeKey ? createCodeTokens({ key: codeKey, version: Number(env.AUTH_CODE_KEY_VERSION) || 1 }) : null;
-    const mailer = dependencies.mailer || createDevMailer({ env });
+    // Las rutas de correo quedan cerradas por defecto: solo se abren con su flag.
+    const recuperacionEnabled = env.AUTH_RECUPERACION_CANDIDATA === 'true';
+    const verificacionEnabled = env.AUTH_VERIFICACION_EMAIL_CANDIDATA === 'true';
+    const mailer = dependencies.mailer || (() => {
+      if (env.AUTH_CORREO_INTERNO === 'true') {
+        try {
+          return createCorreoInterno({
+            gatewayPort: readPort(env, 'GATEWAY_PORT', 4000), key: env.INTERNAL_SERVICE_KEY
+          });
+        } catch (_) {
+  return null;
+}
+      }
+      return createDevMailer({ env });
+    })();
 
-    // No habilitar con variables de entorno antes de validar la barrera en MySQL.
-    const registrationEnabled = false;
     let registration = null;
-    if (registrationEnabled) {
+    let registrationLimit = null;
+    if (registrationEnabled && transactional && typeof env.DB_REGISTRATION_USER === 'string' &&
+        env.DB_REGISTRATION_USER === 'bm_auth_registro' && typeof env.DB_REGISTRATION_PASSWORD === 'string' && env.DB_REGISTRATION_PASSWORD.length > 0) {
       registrationPool = (dependencies.createRegistrationPool || createPoolFromEnv)(env, {
         DB_USER: env.DB_REGISTRATION_USER, DB_PASSWORD: env.DB_REGISTRATION_PASSWORD
       });
       registration = createRegistrationRepository({ getConnection: () => registrationPool.getConnection(), now });
+      registrationLimit = createRegistrationLimit({ manager: dependencies.transactionManager, key: key(env.AUTH_ATTEMPTS_KEY) });
     }
     const verification = createVerificationRepository({ getConnection, now });
     const recovery = createRecoveryRepository({ getConnection, now });
@@ -155,6 +175,7 @@ function createAuthRuntime(env = process.env, dependencies = {}) {
       enabled: true,
       usuariosAdmin: createUsuariosAdmin(appPool),
       usuariosEscritura: dependencies.transactionManager ? createUsuariosEscritura({ manager: dependencies.transactionManager }) : null,
+      repartidoresInterno: appPool && typeof appPool.execute === 'function' ? createRepartidoresInterno(appPool) : null,
       registrationEnabled,
 
       async login({ body, ip } = {}) {
@@ -213,7 +234,10 @@ function createAuthRuntime(env = process.env, dependencies = {}) {
       },
 
       async register({ body } = {}) {
-        if (!registration || !mailer.available) return { status: 503, body: UNAVAILABLE };
+        if (!registration || !registrationLimit) return { status: 503, body: UNAVAILABLE };
+        try {
+          if (!await registrationLimit.reserve()) return { status: 429, body: { error: 'Demasiadas solicitudes' } };
+        } catch (_) { return { status: 503, body: UNAVAILABLE }; }
         if (!exact(body, REGISTER_KEYS)) return { status: 400, body: INVALID };
         const correo = email(body.correo);
         const nombre = name(body.nombre, 100);
@@ -222,85 +246,113 @@ function createAuthRuntime(env = process.env, dependencies = {}) {
         if (!correo || !nombre || !apellido || !telefono || !password(body.contrasena)) {
           return { status: 400, body: INVALID };
         }
-        const hash = await bcrypt.hash(body.contrasena, BCRYPT_COST);
-        const code = codes.emailCode();
-        const codigoHmac = codes.emailHash(correo, code);
-        const expiraEn = new Date(now().getTime() + 15 * 60 * 1000);
-        const correlationId = audit.newCorrelationId();
         try {
-          await registration.createClient({
-            nombre, apellido, correo, telefono, hash, codigoHmac,
-            claveVersion: codes.version, expiraEn, correlationId
+          const hash = await bcrypt.hash(body.contrasena, BCRYPT_COST);
+          await registration.createUnverifiedClient({
+            nombre, apellido, correo, telefono, hash, correlationId: audit.newCorrelationId()
           });
         } catch (error) {
           // No revelar si el correo ya estaba registrado.
           if (error instanceof DuplicateEmailError) {
-            return { status: 201, body: { mensaje: 'Registro recibido. Revisa tu correo para verificar la cuenta.' } };
+            return { status: 201, body: { mensaje: 'Registro recibido. Puedes intentar iniciar sesión.' } };
           }
           return { status: 503, body: UNAVAILABLE };
         }
-        await mailer.send({ to: correo, subject: 'Verifica tu cuenta BasicMarket', code, kind: 'verificacion' })
-          .catch(() => { /* el usuario puede solicitar reenvío */ });
-        return { status: 201, body: { mensaje: 'Registro recibido. Revisa tu correo para verificar la cuenta.' } };
+        return { status: 201, body: { mensaje: 'Registro recibido. Puedes intentar iniciar sesión.' } };
       },
 
-      async confirmEmail({ body } = {}) {
-        if (!codes) return { status: 503, body: UNAVAILABLE };
-        if (!exact(body, CONFIRM_KEYS)) return { status: 400, body: INVALID };
-        const correo = email(body.correo);
-        if (!correo || typeof body.codigo !== 'string' || !CODE.test(body.codigo)) {
+      async confirmEmail({ cookieHeader, csrfHeader, body } = {}) {
+        if (!verificacionEnabled || !codes) return { status: 503, body: UNAVAILABLE };
+        if (!exact(body, 'codigo') || typeof body.codigo !== 'string' || !CODE.test(body.codigo)) {
           return { status: 400, body: INVALID };
         }
+        const jar = parseCookies(cookieHeader);
+        if (!csrf.verify(csrfHeader, jar.bm_csrf)) return { status: 403, body: { error: 'Solicitud inválida' } };
+        const active = await sessions.check(jar.bm_access);
+        if (!active || !active.user || active.user.rol !== 'cliente') return { status: 401, body: { error: 'Sesión inválida' } };
+        const usuarioId = String(active.user.id);
+        const cuenta = await verification.cuenta({ usuarioId });
+        if (!cuenta.ok || !cuenta.habilitado) return { status: 400, body: { error: 'Código inválido o vencido.' } };
         const result = await verification.consume({
-          correo, codigoHmac: codes.emailHash(correo, body.codigo), correlationId: audit.newCorrelationId()
+          usuarioId, correo: cuenta.correo, codigoHmac: codes.emailHash(cuenta.correo, body.codigo),
+          correlationId: audit.newCorrelationId()
         });
         return result.ok
           ? { status: 200, body: { mensaje: 'Correo verificado.' } }
           : { status: 400, body: { error: 'Código inválido o vencido.' } };
       },
 
-      async resendEmail({ body } = {}) {
-        if (!codes) return { status: 503, body: UNAVAILABLE };
-        if (!mailer.available) return { status: 503, body: UNAVAILABLE };
-        if (!exact(body, EMAIL_KEYS)) return { status: 400, body: INVALID };
-        const correo = email(body.correo);
-        if (!correo) return { status: 400, body: INVALID };
+      async estadoVerificacion({ cookieHeader } = {}) {
+        if (!verificacionEnabled) return { status: 503, body: UNAVAILABLE };
+        const active = await sessions.check(parseCookies(cookieHeader).bm_access);
+        if (!active) return { status: 401, body: { error: 'Sesión inválida' } };
+        const cuenta = await verification.cuenta({ usuarioId: String(active.user.id) });
+        if (!cuenta.ok) return { status: 503, body: UNAVAILABLE };
+        return { status: 200, body: { verificado: cuenta.verificado } };
+      },
+
+      async resendEmail({ cookieHeader, csrfHeader } = {}) {
+        if (!verificacionEnabled || !codes) return { status: 503, body: UNAVAILABLE };
+        const jar = parseCookies(cookieHeader);
+        if (!csrf.verify(csrfHeader, jar.bm_csrf)) return { status: 403, body: { error: 'Solicitud inválida' } };
+        const active = await sessions.check(jar.bm_access);
+        if (!active || !active.user || active.user.rol !== 'cliente') return { status: 401, body: { error: 'Sesión inválida' } };
+        if (!mailer || !mailer.available) return { status: 503, body: UNAVAILABLE };
+        const usuarioId = String(active.user.id);
+        const cuenta = await verification.cuenta({ usuarioId });
+        const generico = { status: 202, body: { mensaje: 'Si tu correo requiere verificación, recibirás un mensaje.' } };
+        if (!cuenta.ok || !cuenta.habilitado || cuenta.verificado) return generico;
         const code = codes.emailCode();
-        const result = await verification.resend({
-          correo, codigoHmac: codes.emailHash(correo, code), claveVersion: codes.version,
-          expiraEn: new Date(now().getTime() + 15 * 60 * 1000), correlationId: audit.newCorrelationId()
+        const result = await verification.request({
+          usuarioId, correo: cuenta.correo, codigoHmac: codes.emailHash(cuenta.correo, code),
+          claveVersion: codes.version, expiraEn: new Date(now().getTime() + 15 * 60 * 1000),
+          correlationId: audit.newCorrelationId()
         });
         if (result.sent) {
-          await mailer.send({ to: correo, subject: 'Verifica tu cuenta BasicMarket', code, kind: 'verificacion' })
-            .catch(() => { /* silencioso */ });
+          try {
+            await mailer.send({ to: cuenta.correo, subject: 'Verifica tu cuenta BasicMarket', code, kind: 'verificacion' });
+          } catch (error) {
+            // Solo un rechazo definitivo invalida el código; un timeout es
+            // ambiguo y se resuelve con la expiración de 15 minutos.
+            if (error && error.definitivo === true) {
+              await verification.invalidar({ usuarioId, verificacionId: result.verificacionId }).catch(() => {});
+            }
+          }
         }
-        return { status: 202, body: { mensaje: 'Si el correo requiere verificación, recibirás un mensaje.' } };
+        return generico;
       },
 
       async requestRecovery({ body } = {}) {
-        if (!codes) return { status: 503, body: UNAVAILABLE };
-        if (!mailer.available) return { status: 503, body: UNAVAILABLE };
+        if (!recuperacionEnabled || !codes) return { status: 503, body: UNAVAILABLE };
+        if (!mailer || !mailer.available) return { status: 503, body: UNAVAILABLE };
         if (!exact(body, EMAIL_KEYS)) return { status: 400, body: INVALID };
         const correo = email(body.correo);
         if (!correo) return { status: 400, body: INVALID };
         const id = crypto.randomBytes(16).toString('hex');
-        const secret = codes.recoverySecret();
+        const code = codes.recoveryCode();
         const result = await recovery.request({
-          correo, id, secretoHmac: codes.recoveryHash(correo, secret), claveVersion: codes.version,
+          correo, id, secretoHmac: codes.recoveryHash(correo, code), claveVersion: codes.version,
           expiraEn: new Date(now().getTime() + 15 * 60 * 1000), correlationId: audit.newCorrelationId()
         });
         if (result.sent) {
-          await mailer.send({ to: correo, subject: 'Recupera tu contraseña BasicMarket', code: secret, kind: 'recuperacion' })
-            .catch(() => { /* silencioso */ });
+          try {
+            await mailer.send({ to: correo, subject: 'Recupera tu contraseña BasicMarket', code, kind: 'recuperacion' });
+          } catch (error) {
+            // Solo un rechazo definitivo invalida el código; un timeout es
+            // ambiguo y se resuelve con la expiración de 15 minutos.
+            if (error && error.definitivo === true) {
+              await recovery.invalidar({ id }).catch(() => {});
+            }
+          }
         }
         return { status: 202, body: { mensaje: 'Si la cuenta existe, recibirás un mensaje de recuperación.' } };
       },
 
       async confirmRecovery({ body } = {}) {
-        if (!codes) return { status: 503, body: UNAVAILABLE };
+        if (!recuperacionEnabled || !codes) return { status: 503, body: UNAVAILABLE };
         if (!exact(body, RECOVERY_KEYS)) return { status: 400, body: INVALID };
         const correo = email(body.correo);
-        if (!correo || typeof body.codigo !== 'string' || !RECOVERY_SECRET.test(body.codigo) || !password(body.contrasena)) {
+        if (!correo || typeof body.codigo !== 'string' || !CODE.test(body.codigo) || !password(body.contrasena)) {
           return { status: 400, body: INVALID };
         }
         const hash = await bcrypt.hash(body.contrasena, BCRYPT_COST);

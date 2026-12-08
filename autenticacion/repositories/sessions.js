@@ -156,7 +156,9 @@ function createSessionsRepository({ getConnection, now = () => new Date(), rando
           user: {
             id: String(row.usuario_id),
             habilitado: row.habilitado === 1 || row.habilitado === true,
-            verificado: row.correo_verificado_en !== null && row.correo_verificado_en !== undefined,
+            verificado: row.correo_verificado_en === null ? false :
+              row.correo_verificado_en instanceof Date && Number.isFinite(row.correo_verificado_en.getTime()) &&
+                row.correo_verificado_en.getTime() <= at.getTime() ? true : null,
             rol: row.rol
           }
         };

@@ -8,10 +8,14 @@ const { createIntentStore } = require('./adaptadores/mysql-intentos');
 const { createResumenPagos } = require('./adaptadores/mysql-resumen');
 const { createPedidosCobroClient } = require('./pedidos-client');
 const { createEfectivo } = require('./efectivo');
+const { createEfectivoPresencial } = require('./efectivo-presencial');
+const { createPresencialStore } = require('./adaptadores/mysql-presencial');
+const { createGuardiaPresencialClient } = require('./guardia-presencial-client');
 const { createConfiguracionBancaria } = require('./configuracion-bancaria');
 const { createServiceAuth } = require('../interno/servicio');
 const { createAuthorization } = require('../catalogo/authorization');
 const { readOrigins } = require('../config/origins');
+const { createReporteInterno } = require('./reporte-interno');
 
 const port = readPort(process.env, 'PAGOS_PORT', 4004);
 const env = process.env;
@@ -29,7 +33,21 @@ const configuracionBancaria = (() => {
 })();
 const authorize = createAuthorization({ gatewayPort: readPort(env, 'GATEWAY_PORT', 4000), origins: readOrigins(env) });
 const resumen = pool && env.PAGOS_RESUMEN_ENABLED === 'true' ? createResumenPagos({ pool }) : null;
-const server = createApp({ efectivo, configuracionBancaria, resumen, authorize }).listen(port, '127.0.0.1', () => console.log(`Pagos escuchando en 127.0.0.1:${port}`));
+const candidatoPresencial = (() => {
+  if (!pool || env.PAGOS_PRESENCIAL_CANDIDATO !== 'true') return {};
+  try {
+    const pedidosAuth = createServiceAuth({ key: env.INTERNAL_SERVICE_KEY, service: 'pedidos' });
+    const catalogoAuth = createServiceAuth({ key: env.INTERNAL_SERVICE_KEY, service: 'catalogo' });
+    const serviceAuth = createServiceAuth({ key: env.INTERNAL_SERVICE_KEY, service: 'pagos' });
+    const guardia = createGuardiaPresencialClient({ gatewayPort: readPort(env, 'GATEWAY_PORT', 4000), serviceAuth });
+    return { pedidosAuth, catalogoAuth, presencial: createEfectivoPresencial({ guardia, store: createPresencialStore({ pool }) }) };
+  } catch (_) { return {}; }
+})();
+const reporteInterno = (() => {
+  if (!pool || env.REPORTES_ENABLED !== 'true') return null;
+  try { return createReporteInterno({ pool, serviceAuth: createServiceAuth({ key: env.INTERNAL_SERVICE_KEY, service: 'reportes' }) }); } catch (_) { return null; }
+})();
+const server = createApp({ efectivo, configuracionBancaria, resumen, authorize, reporteInterno, ...candidatoPresencial }).listen(port, '127.0.0.1', () => console.log(`Pagos escuchando en 127.0.0.1:${port}`));
 let stopping = false;
 function shutdown() {
   if (stopping) return;

@@ -113,3 +113,15 @@ test('reloj MySQL inválido falla cerrado antes de insertar', async () => {
   await expect(f.repo.create(f.tx, f.args)).rejects.toThrow('Autenticación no disponible');
   expect(f.tx.execute.mock.calls.map(([sql]) => sql)).not.toContain(SQL.insertSession);
 });
+
+test('política candidata admite solo cliente no verificado bajo lock', async () => {
+  const f = fixture();
+  f.snapshot.rol = 'cliente';
+  f.user.rol = 'cliente';
+  f.user.correo_verificado_en = null;
+  const candidato = createVerifiedSessionTransaction({ attempts: f.attempts, permitirClienteNoVerificado: true });
+  await expect(candidato.create(f.tx, f.args)).resolves.toEqual({ prepared: true });
+  f.snapshot.rol = 'cajero';
+  f.user.rol = 'cajero';
+  await expect(candidato.create(f.tx, f.args)).rejects.toThrow();
+});

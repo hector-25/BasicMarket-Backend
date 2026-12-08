@@ -11,7 +11,8 @@ const GENERIC = 'Sesión no disponible';
 
 // Servicio de sesión del MVP. A diferencia del `session-manager` histórico,
 // el JWT se firma con la expiración real de la sesión y se verifica contra ella.
-function createSessionService({ sessions, tokens, rotation, now = () => new Date() } = {}) {
+function createSessionService({ sessions, tokens, rotation, now = () => new Date(),
+  permitirClienteNoVerificado = false } = {}) {
   const required = ['createSession', 'findActiveSession', 'revokeSession', 'issueRenewal', 'consumeRenewal'];
   if (!sessions || required.some((name) => typeof sessions[name] !== 'function') ||
       !tokens || typeof tokens.signForSession !== 'function' || typeof tokens.verifyForSession !== 'function' ||
@@ -19,7 +20,8 @@ function createSessionService({ sessions, tokens, rotation, now = () => new Date
 
   function validUser(user) {
     return user && USER_ID.test(String(user.id)) && ROLES.includes(user.rol) &&
-      user.habilitado === true && user.verificado === true;
+      user.habilitado === true && (user.verificado === true ||
+        (permitirClienteNoVerificado === true && user.rol === 'cliente' && user.verificado === false));
   }
 
   function sidFrom(token) {

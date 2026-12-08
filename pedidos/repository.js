@@ -1,6 +1,9 @@
 'use strict';
 
-function createRepository(pool) {
+const { exigirCarritoLibre } = require('./compra-carrito-bloqueo');
+
+function createRepository(pool, { bloqueoCarrito = false } = {}) {
+  if (typeof bloqueoCarrito !== 'boolean') throw new Error('Configuración inválida');
   const transaction = async (work) => {
     const conn = await pool.getConnection();
     let phase = 'begin';
@@ -38,18 +41,42 @@ function createRepository(pool) {
     async add(owner, productId, amount) {
       return transaction(async (conn) => {
         await conn.execute('INSERT INTO carritos (cliente_id) VALUES (?) ON DUPLICATE KEY UPDATE cliente_id=cliente_id', [owner]);
+        if (bloqueoCarrito) await exigirCarritoLibre(conn, owner);
         await conn.execute('INSERT INTO carrito_items (cliente_id,producto_id,cantidad) VALUES (?,?,?)', [owner, productId, amount]);
       });
     },
     async update(owner, product, quantity) {
-      const [result] = await pool.execute('UPDATE carrito_items SET cantidad=? WHERE cliente_id=? AND producto_id=?', [quantity, owner, product]);
-      return result.affectedRows > 0;
+      if (!bloqueoCarrito) {
+        const [result] = await pool.execute('UPDATE carrito_items SET cantidad=? WHERE cliente_id=? AND producto_id=?', [quantity, owner, product]);
+        return result.affectedRows > 0;
+      }
+      return transaction(async (conn) => {
+        await conn.execute('INSERT INTO carritos (cliente_id) VALUES (?) ON DUPLICATE KEY UPDATE cliente_id=cliente_id', [owner]);
+        await exigirCarritoLibre(conn, owner);
+        const [result] = await conn.execute('UPDATE carrito_items SET cantidad=? WHERE cliente_id=? AND producto_id=?', [quantity, owner, product]);
+        return result.affectedRows > 0;
+      });
     },
     async remove(owner, product) {
-      const [result] = await pool.execute('DELETE FROM carrito_items WHERE cliente_id=? AND producto_id=?', [owner, product]);
-      return result.affectedRows > 0;
+      if (!bloqueoCarrito) {
+        const [result] = await pool.execute('DELETE FROM carrito_items WHERE cliente_id=? AND producto_id=?', [owner, product]);
+        return result.affectedRows > 0;
+      }
+      return transaction(async (conn) => {
+        await conn.execute('INSERT INTO carritos (cliente_id) VALUES (?) ON DUPLICATE KEY UPDATE cliente_id=cliente_id', [owner]);
+        await exigirCarritoLibre(conn, owner);
+        const [result] = await conn.execute('DELETE FROM carrito_items WHERE cliente_id=? AND producto_id=?', [owner, product]);
+        return result.affectedRows > 0;
+      });
     },
-    async clear(owner) { await pool.execute('DELETE FROM carrito_items WHERE cliente_id=?', [owner]); }
+    async clear(owner) {
+      if (!bloqueoCarrito) { await pool.execute('DELETE FROM carrito_items WHERE cliente_id=?', [owner]); return; }
+      return transaction(async (conn) => {
+        await conn.execute('INSERT INTO carritos (cliente_id) VALUES (?) ON DUPLICATE KEY UPDATE cliente_id=cliente_id', [owner]);
+        await exigirCarritoLibre(conn, owner);
+        await conn.execute('DELETE FROM carrito_items WHERE cliente_id=?', [owner]);
+      });
+    }
   };
 }
 module.exports = { createRepository };

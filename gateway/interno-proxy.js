@@ -19,6 +19,11 @@ function createInternoProxy({ port = 4002, serviceAuth, fetchImpl = fetch } = {}
     // La caché de nonces se aplica en Catálogo, destino final de la petición.
     if (!serviceAuth.valid(token, { replay: false })) return res.status(401).json({ error: 'No autorizado' });
     const headers = { 'x-service-token': token };
+    const modo = req.get('x-rf03-rechazo-terminal');
+    if (modo !== undefined) {
+      if (req.method !== 'POST' || !/^\/catalogo\/reservas\/?$/.test(req.path) || modo !== '1') return closed(res);
+      headers['x-rf03-rechazo-terminal'] = modo;
+    }
     const init = { method: req.method, headers, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000) };
     if (req.method === 'POST') {
       headers['content-type'] = 'application/json';

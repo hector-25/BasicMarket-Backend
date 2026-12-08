@@ -5,6 +5,7 @@ const { validate } = require('./login');
 const { createCommitReconciliation } = require('../repositories/commit-reconciliation');
 const { confirmPostcommit, SQL: POST } = require('../repositories/postcommit-validity');
 const { diagnostic } = require('../diagnostic');
+const { correoAdmisible } = require('./verification-policy');
 
 // Preparación aislada; no conectar a HTTP ni a un proveedor real sin validación.
 const FIND = `SELECT u.id, u.correo_normalizado, u.habilitado, u.correo_verificado_en,
@@ -17,7 +18,7 @@ const unavailable = () => ({ status: 503, body: { error: 'Servicio no disponible
 const instances = new WeakSet();
 function isTransactionalLogin(value) { return typeof value === 'function' && instances.has(value); }
 
-function createTransactionalLogin({ manager, attempts, verifiedSession, passwordVerifier, now, randomBytes } = {}) {
+function createTransactionalLogin({ manager, attempts, verifiedSession, passwordVerifier, now, randomBytes, permitirClienteNoVerificado = false } = {}) {
   if (!manager || typeof manager.run !== 'function' || !attempts ||
       typeof attempts.reserve !== 'function' || typeof attempts.confirm !== 'function' ||
       !verifiedSession || typeof verifiedSession.create !== 'function' || !passwordVerifier ||
@@ -62,9 +63,7 @@ function createTransactionalLogin({ manager, attempts, verifiedSession, password
       else if (matched !== true) rejection = 'login_clave_no_coincide';
       else if (row.correo_normalizado !== input.correo) rejection = 'login_correo_distinto';
       else if (!(row.habilitado === 1 || row.habilitado === true)) rejection = 'login_cuenta_inhabilitada';
-      else if (!(row.correo_verificado_en instanceof Date) ||
-        !Number.isFinite(row.correo_verificado_en.getTime()) ||
-        row.correo_verificado_en.getTime() > started) rejection = 'login_correo_no_verificado';
+      else if (!correoAdmisible(row.rol, row.correo_verificado_en, started, permitirClienteNoVerificado)) rejection = 'login_correo_no_verificado';
       else if (!['administrador', 'cajero', 'cliente', 'repartidor'].includes(row.rol)) rejection = 'login_rol_no_permitido';
       if (rejection) {
         // Solo la longitud en bytes: distingue espacios, saltos o caracteres

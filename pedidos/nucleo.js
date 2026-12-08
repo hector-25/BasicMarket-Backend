@@ -1,11 +1,12 @@
 'use strict';
 
 const crypto = require('crypto');
-const { centavos } = require('./reglas');
+const { centavos, descuentoCupon } = require('./reglas');
+const { exigirCarritoLibre, adquirirCompra } = require('./compra-carrito-bloqueo');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ID = /^[1-9][0-9]{0,19}$/;
 const MAX = 18446744073709551615n;
-const ROLES = Object.freeze(['cliente', 'administrador', 'cajero']);
+const ROLES = Object.freeze(['cliente', 'administrador', 'cajero', 'repartidor']);
 const INTENT_STATES = Object.freeze(['preparado', 'incierto', 'reservado', 'confirmado', 'liberado', 'liberacion_pendiente', 'consumido', 'rechazado']);
 // Transiciones autorizadas. No se inventan estados ni actores: las acciones
 // ausentes de esta tabla permanecen cerradas.
@@ -13,8 +14,8 @@ const ACTIONS = Object.freeze({
   confirmar: { to: 'confirmado', from: ['pendiente_confirmacion'], roles: ['administrador', 'cajero'] },
   preparar: { to: 'en_preparacion', from: ['confirmado'], roles: ['administrador', 'cajero'] },
   listo: { to: 'listo_retiro', from: ['en_preparacion'], roles: ['administrador', 'cajero'], modalidad: 'retiro' },
-  reparto: { to: 'en_reparto', from: ['en_preparacion'], roles: ['administrador'], modalidad: 'domicilio' },
-  entregar: { to: 'entregado', from: ['listo_retiro', 'en_reparto'], roles: ['administrador', 'cajero'] },
+  reparto: { to: 'en_reparto', from: ['en_preparacion'], roles: ['administrador', 'repartidor'], modalidad: 'domicilio' },
+  entregar: { to: 'entregado', from: ['listo_retiro', 'en_reparto'], roles: ['administrador', 'cajero', 'repartidor'] },
   cancelar: { to: 'cancelado', from: ['pendiente_confirmacion', 'confirmado'], roles: ['administrador', 'cliente'] }
 });
 const ORDER_COLUMNS = `id,CAST(cliente_id AS CHAR) clienteId,modalidad,direccion,metodo_pago metodoPago,estado,
@@ -22,6 +23,7 @@ const ORDER_COLUMNS = `id,CAST(cliente_id AS CHAR) clienteId,modalidad,direccion
  CAST(tarifa_centavos AS CHAR) tarifaCentavos,CAST(total_centavos AS CHAR) totalCentavos,
  DATE_FORMAT(creado_en,'%Y-%m-%dT%H:%i:%s.%fZ') creadoEn`;
 const COBRO_COLUMNS = 'cobro_intento_id cobroIntentoId,cobro_estado cobroEstado';
+const REPARTIDOR_COLUMNS = 'CAST(repartidor_id AS CHAR) repartidorId';
 const ITEM_COLUMNS = `CAST(producto_id AS CHAR) productoId,nombre,cantidad,CAST(precio_centavos AS CHAR) precioCentavos`;
 const INTENT_COLUMNS = 'reserva_id reservaId,estado';
 const fail = (code) => { const e = new Error('Operación no disponible'); e.code = code; throw e; };
@@ -30,12 +32,13 @@ const one = (rows) => Array.isArray(rows) && rows.length === 1 ? rows[0] : fail(
 // Este núcleo es interno y NO está conectado a HTTP. El adaptador llamador debe
 // obtener actor de Auth y productos de Catálogo; nunca pasar datos del navegador
 // como snapshots ni hacer invocaciones directas desde una ruta pública.
-function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro = false } = {}) {
+function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro = false, repartidores = false, bloqueoCarrito = false } = {}) {
   if (!pool || typeof pool.getConnection !== 'function' || typeof catalog !== 'function' || typeof uuid !== 'function') throw new Error('Configuración inválida');
-  if (typeof barreraCobro !== 'boolean') throw new Error('Configuración inválida');
+  if (typeof barreraCobro !== 'boolean' || typeof repartidores !== 'boolean' || typeof bloqueoCarrito !== 'boolean') throw new Error('Configuración inválida');
   // Las columnas de cobro solo existen cuando la barrera está habilitada y la
   // migración 008 fue aplicada. Con el flag apagado no se seleccionan.
-  const orderColumns = barreraCobro ? `${ORDER_COLUMNS},${COBRO_COLUMNS}` : ORDER_COLUMNS;
+  const orderColumns = [ORDER_COLUMNS, barreraCobro ? COBRO_COLUMNS : null,
+    repartidores ? REPARTIDOR_COLUMNS : null].filter(Boolean).join(',');
   async function tx(work) {
     const conn = await pool.getConnection(); let phase = 'begin';
     try {
@@ -166,7 +169,7 @@ function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro
         if (!rows.length) fail('NO_EXISTE');
         const order = one(rows);
         if (accion === 'adquirir' && order.intentoId === null) {
-          if (!['pendiente_confirmacion', 'confirmado'].includes(order.estado) || order.metodoPago !== 'efectivo') fail('TRANSICION');
+          if (!['pendiente_confirmacion', 'confirmado', 'en_preparacion', 'listo_retiro', 'en_reparto'].includes(order.estado) || order.metodoPago !== 'efectivo') fail('TRANSICION');
           if (typeof order.totalCentavos !== 'string' || !/^[1-9][0-9]*$/.test(order.totalCentavos) || BigInt(order.totalCentavos) > BigInt(Number.MAX_SAFE_INTEGER)) fail('IMPORTE');
           const reservations = await query(conn, 'SELECT estado FROM intentos_reserva WHERE pedido_id=? FOR UPDATE', [orderId]);
           if (one(reservations).estado !== 'confirmado') fail('RESERVA');
@@ -240,6 +243,7 @@ function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro
         const afterLock = await query(conn, 'SELECT id,solicitud_hash FROM pedidos WHERE cliente_id=? AND clave_idempotencia=? FOR SHARE', [actor.id, input.clave]);
         const lockedResult = replay(afterLock, hash);
         if (lockedResult) return lockedResult;
+        if (bloqueoCarrito) await exigirCarritoLibre(conn, actor.id);
         const items = await query(conn, 'SELECT CAST(producto_id AS CHAR) productoId,cantidad FROM carrito_items WHERE cliente_id=? ORDER BY producto_id FOR UPDATE', [actor.id]);
         if (!Array.isArray(items) || !items.length) fail('CARRITO');
         if (JSON.stringify(items) !== JSON.stringify(prefetched)) fail('CARRITO_CAMBIADO');
@@ -257,9 +261,8 @@ function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro
           if (coupon.activo !== 1 || (coupon.vigente !== 1 && coupon.vigente !== '1') || !Number.isInteger(coupon.porcentaje) || coupon.porcentaje < 1 || coupon.porcentaje > 100) fail('CUPON');
           const usage = await query(conn, 'SELECT pedido_id FROM cupon_usos WHERE cupon_id=? AND cliente_id=? FOR SHARE', [coupon.id, actor.id]);
           if (usage.length) fail('CUPON');
-          const raw = subtotal * BigInt(coupon.porcentaje);
           // Centavo más cercano; medio centavo se redondea hacia arriba.
-          discount = (raw + 50n) / 100n;
+          discount = descuentoCupon(subtotal, coupon.porcentaje);
         }
         const total = subtotal - discount + fee;
         const totals = [subtotal, discount, fee, total].map(bounded);
@@ -268,6 +271,7 @@ function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro
         for (const item of snapshots) await conn.execute('INSERT INTO pedido_items (pedido_id,producto_id,nombre,cantidad,precio_centavos) VALUES (?,?,?,?,?)', [orderId, item.productoId, item.nombre, item.cantidad, item.precio]);
         if (coupon) await conn.execute('INSERT INTO cupon_usos (cupon_id,cliente_id,pedido_id,porcentaje) VALUES (?,?,?,?)', [coupon.id, actor.id, orderId, coupon.porcentaje]);
         await conn.execute('INSERT INTO intentos_reserva (reserva_id,pedido_id,estado,actualizado_en) VALUES (?, ?,\'preparado\',UTC_TIMESTAMP(6))', [reservationId, orderId]);
+        if (bloqueoCarrito) await adquirirCompra(conn, actor.id, orderId);
         await conn.execute('INSERT INTO historial_pedido (pedido_id,actor_id,accion,motivo,ocurrido_en) VALUES (?, ?,\'preparar_reserva\',\'solicitud_cliente\',UTC_TIMESTAMP(6))', [orderId, actor.id]);
         return { pedidoId: orderId, repetido: false, estado: 'pendiente_reconciliacion' };
       });
@@ -305,6 +309,11 @@ function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro
       }
       return { items, subtotalCentavos: subtotal.toString() };
     },
+    async tarifaCliente(actor) {
+      validActor(actor);
+      const [rows] = await pool.execute('SELECT CAST(tarifa_domicilio_centavos AS CHAR) tarifa FROM configuracion_pedidos WHERE id=1', []);
+      return bounded(amount(one(rows).tarifa));
+    },
     async coupon(codigo) {
       if (typeof codigo !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(codigo)) fail('INVALIDO');
       const [rows] = await pool.execute('SELECT CAST(id AS CHAR) id,porcentaje,activo,(inicia_en<=UTC_TIMESTAMP(6) AND termina_en>UTC_TIMESTAMP(6)) vigente FROM cupones WHERE codigo=?', [codigo]);
@@ -333,19 +342,26 @@ function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro
         const intent = await query(conn, `SELECT ${INTENT_COLUMNS} FROM intentos_reserva WHERE pedido_id=?`, [orderId]);
         order.reserva = intent[0] || null;
         order.historial = await query(conn, `SELECT CAST(actor_id AS CHAR) actorId,accion,motivo,DATE_FORMAT(ocurrido_en,'%Y-%m-%dT%H:%i:%s.%fZ') ocurridoEn FROM historial_pedido WHERE pedido_id=? ORDER BY id`, [orderId]);
+        if (repartidores) {
+          order.asignaciones = await query(conn, `SELECT CAST(repartidor_id AS CHAR) repartidorId,CAST(asignado_por AS CHAR) asignadoPor,motivo,DATE_FORMAT(ocurrido_en,'%Y-%m-%dT%H:%i:%s.%fZ') ocurridoEn FROM asignaciones_repartidor WHERE pedido_id=? ORDER BY id`, [orderId]);
+        }
         return order;
       });
     },
-    async listOrders({ clienteId = null, modalidad = null, limite = 50 } = {}) {
+    async listOrders({ clienteId = null, modalidad = null, repartidorId = null, limite = 50 } = {}) {
       if (clienteId !== null && (typeof clienteId !== 'string' || !ID.test(clienteId) || BigInt(clienteId) > MAX)) fail('INVALIDO');
       if (modalidad !== null && !['retiro', 'domicilio'].includes(modalidad)) fail('INVALIDO');
+      if (repartidorId !== null && (typeof repartidorId !== 'string' || !ID.test(repartidorId) || BigInt(repartidorId) > MAX)) fail('INVALIDO');
+      if (repartidorId !== null && !repartidores) fail('NO_DISPONIBLE');
       if (!Number.isInteger(limite) || limite < 1 || limite > 100) fail('INVALIDO');
       const where = []; const args = [];
       if (clienteId !== null) { where.push('cliente_id=?'); args.push(clienteId); }
       if (modalidad !== null) { where.push('modalidad=?'); args.push(modalidad); }
+      if (repartidorId !== null) { where.push('repartidor_id=?'); args.push(repartidorId); }
       const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
-      const [rows] = await pool.execute(`SELECT id,modalidad,metodo_pago metodoPago,estado,
-        CAST(total_centavos AS CHAR) totalCentavos,DATE_FORMAT(creado_en,'%Y-%m-%dT%H:%i:%s.%fZ') creadoEn
+      const columns = `id,modalidad,metodo_pago metodoPago,estado,CAST(total_centavos AS CHAR) totalCentavos,
+        DATE_FORMAT(creado_en,'%Y-%m-%dT%H:%i:%s.%fZ') creadoEn${repartidores ? ',CAST(repartidor_id AS CHAR) repartidorId' : ''}`;
+      const [rows] = await pool.execute(`SELECT ${columns}
         FROM pedidos ${filter} ORDER BY creado_en DESC,id DESC LIMIT ${limite}`, args);
       return rows;
     },
@@ -365,26 +381,67 @@ function createOrderCore({ pool, catalog, uuid = crypto.randomUUID, barreraCobro
       validMotivo(motivo);
       await pool.execute('INSERT INTO historial_pedido (pedido_id,actor_id,accion,motivo,ocurrido_en) VALUES (?,?,?,?,UTC_TIMESTAMP(6))', [orderId, actorId, accion, motivo]);
     },
+    // Asignación y reasignación: solo el administrador y solo antes de iniciar
+    // el reparto. La validación de que la cuenta es un repartidor habilitado
+    // corresponde al llamador (Auth por la puerta interna), nunca a esta capa.
+    async asignarRepartidor(actor, orderId, repartidorId, motivo) {
+      if (!repartidores) fail('NO_DISPONIBLE');
+      if (!actor || actor.rol !== 'administrador' || typeof actor.id !== 'string' || !ID.test(actor.id) || BigInt(actor.id) > MAX) fail('DENEGADO');
+      if (typeof orderId !== 'string' || !UUID.test(orderId) ||
+          typeof repartidorId !== 'string' || !ID.test(repartidorId) || BigInt(repartidorId) > MAX) fail('INVALIDO');
+      validMotivo(motivo);
+      return tx(async (conn) => {
+        const rows = await query(conn, 'SELECT estado,modalidad,CAST(repartidor_id AS CHAR) repartidorId FROM pedidos WHERE id=? FOR UPDATE', [orderId]);
+        if (!rows.length) fail('NO_EXISTE');
+        const order = one(rows);
+        if (order.modalidad !== 'domicilio' || !['confirmado', 'en_preparacion'].includes(order.estado)) fail('TRANSICION');
+        if (order.repartidorId === repartidorId) {
+          return { pedidoId: orderId, repartidorId, anterior: order.repartidorId, repetido: true };
+        }
+        const [result] = await conn.execute('UPDATE pedidos SET repartidor_id=? WHERE id=? AND estado=?', [repartidorId, orderId, order.estado]);
+        if (!result || result.affectedRows !== 1) fail('INVARIANTE');
+        await conn.execute('INSERT INTO asignaciones_repartidor (pedido_id,repartidor_id,asignado_por,anterior_id,motivo,ocurrido_en) VALUES (?,?,?,?,?,UTC_TIMESTAMP(6))',
+          [orderId, repartidorId, actor.id, order.repartidorId, motivo]);
+        await conn.execute('INSERT INTO historial_pedido (pedido_id,actor_id,accion,motivo,ocurrido_en) VALUES (?,?,?,?,UTC_TIMESTAMP(6))',
+          [orderId, actor.id, 'repartidor_asignado', motivo]);
+        return { pedidoId: orderId, repartidorId, anterior: order.repartidorId, repetido: false };
+      });
+    },
     async transition(actor, orderId, action, motivo) {
       validAnyActor(actor);
       validMotivo(motivo);
       if (typeof orderId !== 'string' || !UUID.test(orderId) || !Object.hasOwn(ACTIONS, action)) fail('INVALIDO');
       const def = ACTIONS[action];
       return tx(async (conn) => {
-        const rows = await query(conn, 'SELECT estado,CAST(cliente_id AS CHAR) clienteId,modalidad,metodo_pago metodoPago FROM pedidos WHERE id=? FOR UPDATE', [orderId]);
+        const columns = `estado,CAST(cliente_id AS CHAR) clienteId,modalidad,metodo_pago metodoPago${repartidores ? ',CAST(repartidor_id AS CHAR) repartidorId' : ''}`;
+        const rows = await query(conn, `SELECT ${columns} FROM pedidos WHERE id=? FOR UPDATE`, [orderId]);
         if (!rows.length) fail('NO_EXISTE');
         const order = one(rows);
         if (!def.roles.includes(actor.rol)) fail('DENEGADO');
         if (actor.rol === 'cliente' && order.clienteId !== actor.id) fail('DENEGADO');
+        // Un repartidor solo opera pedidos que tiene asignados y únicamente las
+        // acciones de reparto/entrega; la asignación previa es obligatoria.
+        if (actor.rol === 'repartidor') {
+          if (!repartidores || !['reparto', 'entregar'].includes(action) || order.repartidorId !== actor.id) fail('DENEGADO');
+        }
+        // Un pedido a domicilio no se despacha ni se entrega sin repartidor
+        // asignado. La habilitación de la cuenta se revalida en el servicio
+        // contra Auth antes de iniciar el reparto.
+        if (repartidores && order.modalidad === 'domicilio' &&
+            ['reparto', 'entregar'].includes(action) && order.repartidorId === null) fail('SIN_REPARTIDOR');
         if (barreraCobro && ['cancelar', 'entregar'].includes(action)) {
           const barrier = one(await query(conn, 'SELECT cobro_intento_id intentoId,cobro_estado cobroEstado FROM pedidos WHERE id=?', [orderId]));
           // Cualquier inconsistencia o estado futuro conserva el bloqueo.
           const sinBarrera = barrier.intentoId === null && barrier.cobroEstado === null;
           const pagoRegistrado = typeof barrier.intentoId === 'string' && UUID.test(barrier.intentoId) && barrier.cobroEstado === 'pagado';
-          if (!sinBarrera && !(action === 'entregar' && pagoRegistrado)) {
+          if (action === 'entregar') {
+            // La entrega exige un cobro registrado; un pedido sin intento de
+            // pago tampoco autoriza la entrega.
+            if (!pagoRegistrado) fail('PAGO_PENDIENTE');
+          } else if (!sinBarrera) {
             // Código específico: la interfaz explica que existe un cobro y que
             // la cancelación no está permitida. Otros conflictos no lo usan.
-            fail(action === 'cancelar' ? 'CANCELACION_BLOQUEADA' : 'CONFLICTO');
+            fail('CANCELACION_BLOQUEADA');
           }
         }
         // El cajero solo entrega pedidos de retiro; el reparto es del administrador.

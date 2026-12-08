@@ -1,0 +1,11 @@
+-- NO EJECUTAR SIN REVISIÓN Y AUTORIZACIÓN. Cuenta existente exclusiva de Pedidos.
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.rf09_cajas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT UPDATE (estado,cerrada_en) ON basicmarket_pedidos_mvp.rf09_cajas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.rf09_operaciones TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT UPDATE (estado,resultado) ON basicmarket_pedidos_mvp.rf09_operaciones TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT ON basicmarket_pedidos_mvp.rf09_ventas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT UPDATE (estado) ON basicmarket_pedidos_mvp.rf09_ventas TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.rf09_auditoria_caja TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT ON basicmarket_pedidos_mvp.rf09_guardia_ventas TO 'bm_pedidos_app'@'127.0.0.1';
+-- SELECT FOR UPDATE puede requerir privilegios adicionales según MySQL: revisar
+-- en entorno aislado; no conceder acceso a bases ajenas ni privilegios globales.

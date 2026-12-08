@@ -165,15 +165,18 @@ set WEB_ORIGIN=http://localhost:3000
 set AUTH_DEV_EMAIL_OUTBOX=./.dev-outbox/emails.jsonl
 ```
 
-El registro público permanece bloqueado en código; no habilitarlo mediante variables.
+El registro público de clientes está implementado como candidato y permanece
+**desactivado por defecto**. No habilitarlo hasta completar la verificación
+descrita en la sección 7.
 
 ```cmd
-set AUTH_REGISTRATION_ENABLED=false
+set AUTH_REGISTRO_CLIENTE_CANDIDATO=false
 set DB_REGISTRATION_USER=bm_auth_registro
 set DB_REGISTRATION_PASSWORD=<CLAVE_REGISTRO>
 ```
 
-El backend responde **503** y no emite credenciales hasta resolver el bloqueo.
+Con el flag apagado, `POST /api/auth/register` responde **503**; el resto del
+login y las sesiones conservan su comportamiento.
 
 ---
 
@@ -241,29 +244,162 @@ creado. Cada rol debe llegar a su panel. Probar también:
 
 ---
 
-## 7. Registro y verificación de clientes (desarrollo)
+## 7. Registro de clientes RF-01 (etapa 4.2, candidato)
 
-El registro está bloqueado en código incluso con `AUTH_REGISTRATION_ENABLED=true`.
-No ejecutar este flujo hasta validar sus permisos y autorizar su habilitación.
-El correo es simulado: no se envía nada. El código de verificación se escribe
-en `Backend/.dev-outbox/emails.jsonl` (solo `NODE_ENV=development`). Ese archivo
-es local, está ignorado por git y no debe usarse en producción.
+El alta está implementada y conectada por Gateway, pero **desactivada por
+defecto y sin validar en MySQL real**. No ejecutar estos comandos todavía.
+La cuenta se crea activa con `correo_verificado_en = NULL`; no se generan
+códigos ni se envía correo. La verificación de correo sigue siendo un requisito
+futuro. El personal conserva su política de correo verificado.
 
-Flujo de prueba:
+Contrato: `POST /api/auth/register` con exactamente
+`{nombre, apellido, correo, telefono, contrasena}`. Responde 201 genérico tanto
+para alta como para correo duplicado, 400 por datos inválidos, 429 por límite
+global y 503 si el candidato está cerrado o falla una dependencia. No inicia
+sesión ni crea cookies.
+
+### 7.1 Respaldo previo (no ejecutado)
+
+Detener Autenticación y Gateway. Usar una cuenta de solo lectura revisada:
 
 ```cmd
-curl -i -X POST http://127.0.0.1:4000/api/auth/register -H "Content-Type: application/json" -d "{\"nombre\":\"Ana\",\"apellido\":\"Perez\",\"correo\":\"ana@example.invalid\",\"telefono\":\"0999999999\",\"contrasena\":\"ClaveSegura123\"}"
+"C:\Program Files\MySQL\MySQL Server 8.4\bin\mysqldump.exe" --no-defaults --host=127.0.0.1 --port=3307 --user=USUARIO_RESPALDO --password --single-transaction --skip-lock-tables --no-tablespaces --routines --events --triggers --databases basicmarket_autenticacion_mvp > "C:\RUTA_PRIVADA\auth-antes-rf01-20261206.sql"
 ```
 
-Leer el código en `.dev-outbox/emails.jsonl` y confirmar:
+Comprobar que el archivo existe, no está vacío y contiene `CREATE TABLE`.
+Conservarlo fuera del repositorio.
+
+### 7.2 Esquema, cuenta y permisos (MySQL 8.4)
+
+Si la base **no existe**, crear el esquema en este orden:
+
+```sql
+SOURCE C:/Users/LENOVO/Desktop/BasicMarket_documentacion_3_archivos/Backend/base-datos-mvp/00-base.sql;
+SOURCE C:/Users/LENOVO/Desktop/BasicMarket_documentacion_3_archivos/Backend/base-datos-mvp/01-esquema.sql;
+SOURCE C:/Users/LENOVO/Desktop/BasicMarket_documentacion_3_archivos/Backend/base-datos-mvp/02-roles.sql;
+```
+
+Si la base ya existe, **no volver a ejecutar** `01-esquema.sql` ni
+`02-roles.sql`. Verificar primero que existen la clave única y los triggers:
+
+```sql
+USE basicmarket_autenticacion_mvp;
+SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA = 'basicmarket_autenticacion_mvp'
+  AND TABLE_NAME = 'usuarios' AND INDEX_NAME = 'uq_usuarios_correo';
+SELECT TRIGGER_NAME, EVENT_MANIPULATION, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS
+WHERE TRIGGER_SCHEMA = 'basicmarket_autenticacion_mvp';
+SELECT correo_normalizado, COUNT(*) FROM usuarios
+GROUP BY correo_normalizado HAVING COUNT(*) > 1;
+```
+
+Detenerse si falta `uq_usuarios_correo`, falta alguno de los triggers
+`trg_usuarios_registro_solo_cliente` o `trg_credenciales_registro_solo_cliente`,
+o hay correos duplicados. No improvisar `ALTER TABLE` ni borrar filas.
+
+Crear la identidad de registro solo si no existe, con una contraseña propia:
+
+```sql
+SELECT User, Host FROM mysql.user WHERE User = 'bm_auth_registro';
+CREATE USER 'bm_auth_registro'@'127.0.0.1' IDENTIFIED BY '<CLAVE_REGISTRO_FUERTE>';
+```
+
+Aplicar los permisos mínimos revisados y comprobarlos:
+
+```sql
+SOURCE C:/Users/LENOVO/Desktop/BasicMarket_documentacion_3_archivos/Backend/base-datos-mvp/03-permisos.sql;
+SHOW GRANTS FOR 'bm_auth_registro'@'127.0.0.1';
+SHOW GRANTS FOR 'bm_auth_app'@'127.0.0.1';
+```
+
+`bm_auth_registro` debe tener solo `SELECT` de roles y de la identidad mínima
+de usuarios, `INSERT` de usuarios, credenciales y auditoría, sin `UPDATE`,
+`DELETE`, privilegios globales ni `GRANT OPTION`. No reutilizar una cuenta con
+privilegios heredados.
+
+Prueba negativa con `bm_auth_registro` (debe fallar con ERROR 1644):
+
+```sql
+-- Rol privilegiado: debe ser rechazado por el trigger.
+INSERT INTO usuarios (rol_id, nombre, apellido, correo_normalizado, telefono, habilitado, creado_en, actualizado_en)
+VALUES ((SELECT id FROM roles WHERE codigo = 'administrador'), 'Prueba', 'Bloqueada',
+        'bloqueada@example.invalid', '0000000000', TRUE, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+
+-- Correo ya verificado: debe ser rechazado por el trigger.
+INSERT INTO usuarios (rol_id, nombre, apellido, correo_normalizado, telefono, correo_verificado_en, habilitado, creado_en, actualizado_en)
+VALUES ((SELECT id FROM roles WHERE codigo = 'cliente'), 'Prueba', 'Verificada',
+        'verificada@example.invalid', '0000000000', UTC_TIMESTAMP(6), TRUE, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));
+```
+
+Si alguna inserción funciona, detener la activación.
+
+### 7.3 Variables de entorno (CMD)
+
+Definir en la sesión de Autenticación y Gateway, o en el `.env` real no
+versionado. Los secretos deben ser propios y no escribirse en el repositorio.
 
 ```cmd
-curl -i -X POST http://127.0.0.1:4000/api/auth/email-verifications/confirm -H "Content-Type: application/json" -d "{\"correo\":\"ana@example.invalid\",\"codigo\":\"<CODIGO>\"}"
+set NODE_ENV=development
+set AUTH_RF01_ENABLED=true
+set AUTH_LOCAL_LOOPBACK_ONLY=true
+set AUTH_REGISTRO_CLIENTE_CANDIDATO=true
+set DB_REGISTRATION_USER=bm_auth_registro
+set DB_REGISTRATION_PASSWORD=<CLAVE_REGISTRO_FUERTE>
+set AUTH_JWT_KEY=<CLAVE_JWT_32_BYTES_BASE64URL>
+set AUTH_ATTEMPTS_KEY=<CLAVE_INTENTOS_32_BYTES_BASE64URL>
+set AUTH_JWT_ISSUER=basicmarket-auth
+set AUTH_JWT_AUDIENCE=basicmarket-web
 ```
 
-Después del registro, el cliente **no** puede iniciar sesión en el panel web:
-el acceso web es solo para administrador y cajero. La app móvil consumirá los
-mismos endpoints cuando se integre.
+Todas las instancias deben compartir base y `AUTH_ATTEMPTS_KEY`; cambiarla
+reinicia la ventana del límite. En este candidato el flag solo tiene efecto en
+desarrollo con loopback. Gateway necesita `AUTH_RF01_ENABLED=true` para
+reenviar la ruta.
+
+### 7.4 Activación controlada y comprobaciones (no ejecutado)
+
+Reiniciar Autenticación y Gateway. Probar primero el alta:
+
+```cmd
+curl -i -X POST http://127.0.0.1:4000/api/auth/register -H "Content-Type: application/json" -d "{\"nombre\":\"Ana\",\"apellido\":\"Prueba\",\"correo\":\"ana@example.invalid\",\"telefono\":\"0991234567\",\"contrasena\":\"ClavePrueba123\"}"
+```
+
+Esperado: **201** `{"mensaje":"Registro recibido. Puedes intentar iniciar sesión."}`.
+Repetir la misma solicitud: misma respuesta, sin revelar duplicado. Superar 30
+solicitudes en 15 minutos: **429** genérico. Con el flag apagado: **503**.
+
+Comprobar la cuenta sin verificar y el hash:
+
+```sql
+SELECT id, correo_normalizado, habilitado, correo_verificado_en
+FROM usuarios WHERE correo_normalizado = 'ana@example.invalid';
+SELECT LEFT(hash_bcrypt, 7) AS prefijo, LENGTH(hash_bcrypt) AS longitud
+FROM credenciales WHERE usuario_id = (SELECT id FROM usuarios WHERE correo_normalizado = 'ana@example.invalid');
+SELECT accion, resultado, ocurrido_en FROM auditoria_autenticacion ORDER BY id DESC LIMIT 5;
+```
+
+Esperado: `habilitado = 1`, `correo_verificado_en = NULL`, prefijo `$2b$12$` (o
+`$2a$12$`/`$2y$12$`), longitud 60 y auditoría `registro_cliente`. Iniciar sesión
+por Gateway y consultar la sesión; el cliente debe entrar sin verificación y el
+personal no verificado debe seguir rechazado.
+
+Para el móvil, activar el acceso “Crear cuenta” requiere cambiar
+`registroCandidatoVisible` a `true` en
+`Frontend/lib/screens/login_screen.dart` y recompilar el APK; no se hizo en esta
+etapa.
+
+### 7.5 Desactivación y recuperación
+
+Detener los servicios y reiniciar con:
+
+```cmd
+set AUTH_REGISTRO_CLIENTE_CANDIDATO=false
+```
+
+El alta vuelve a responder 503 y los clientes no verificados dejan de poder
+iniciar o renovar sesión. No se borran usuarios, credenciales ni auditoría. Para
+revertir el esquema se requiere autorización humana y el respaldo de 7.1; no
+ejecutar `DROP DATABASE`, `TRUNCATE` ni `DELETE` masivos.
 
 ---
 

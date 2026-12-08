@@ -76,6 +76,36 @@ describe('servicio de sesión del MVP', () => {
     expect(await service.check(issued.token)).toBeNull();
   });
 
+  it('candidato permite solo cliente habilitado no verificado en sesión y renovación', async () => {
+    const now = Date.now();
+    const sessions = fakeSessions();
+    const active = await sessions.findActiveSession(SID);
+    active.user.rol = 'cliente';
+    active.user.verificado = false;
+    const rotation = { rotate: jest.fn().mockResolvedValue({ ok: true, sessionId: SID,
+      userId: '7', role: 'cliente', expiresAt: active.expiraEn, renewal: 's'.repeat(43) }) };
+    const service = createSessionService({ sessions, rotation, tokens: tokens(now), permitirClienteNoVerificado: true });
+    const issued = await service.issue(active.user);
+    expect((await service.check(issued.token)).user.rol).toBe('cliente');
+    expect((await service.renew('r'.repeat(43))).user.rol).toBe('cliente');
+    active.user.habilitado = false;
+    expect(await service.check(issued.token)).toBeNull();
+    expect((await service.renew('r'.repeat(43))).ok).toBe(false);
+  });
+
+  it.each(['administrador', 'cajero', 'repartidor'])('candidato no permite personal %s no verificado', async (rol) => {
+    const service = createSessionService({ sessions: fakeSessions(), tokens: tokens(Date.now()), permitirClienteNoVerificado: true });
+    await expect(service.issue({ id: '7', rol, habilitado: true, verificado: false })).rejects.toThrow();
+  });
+
+  it('candidato rechaza verificación ausente o activación no booleana', async () => {
+    const user = { id: '7', rol: 'cliente', habilitado: true, verificado: false };
+    const closed = createSessionService({ sessions: fakeSessions(), tokens: tokens(Date.now()), permitirClienteNoVerificado: 'true' });
+    await expect(closed.issue(user)).rejects.toThrow();
+    const candidate = createSessionService({ sessions: fakeSessions(), tokens: tokens(Date.now()), permitirClienteNoVerificado: true });
+    await expect(candidate.issue({ ...user, verificado: undefined })).rejects.toThrow();
+  });
+
   it('comprueba y renueva sesión de repartidor, y la rechaza al deshabilitarlo', async () => {
     const now = Date.now();
     const sessions = fakeSessions();

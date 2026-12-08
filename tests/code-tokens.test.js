@@ -5,11 +5,11 @@ const { createCodeTokens } = require('../autenticacion/services/code-tokens');
 const KEY = Buffer.alloc(32, 3);
 
 describe('códigos de verificación y recuperación', () => {
-  it('genera códigos de seis dígitos y secretos de 43 caracteres', () => {
+  it('genera códigos de seis dígitos para verificación y recuperación', () => {
     const codes = createCodeTokens({ key: KEY });
     for (let i = 0; i < 50; i += 1) {
       expect(codes.emailCode()).toMatch(/^[0-9]{6}$/);
-      expect(codes.recoverySecret()).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(codes.recoveryCode()).toMatch(/^[0-9]{6}$/);
     }
   });
 

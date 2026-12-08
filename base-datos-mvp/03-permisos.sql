@@ -68,10 +68,9 @@ GRANT SELECT (id, correo_normalizado),
   ON `basicmarket_autenticacion_mvp`.usuarios TO 'bm_auth_registro'@'127.0.0.1';
 GRANT INSERT (usuario_id, hash_bcrypt, cambiado_en)
   ON `basicmarket_autenticacion_mvp`.credenciales TO 'bm_auth_registro'@'127.0.0.1';
-GRANT INSERT (usuario_id, codigo_hmac, clave_hmac_version, intentos_fallidos, creado_en, expira_en)
-  ON `basicmarket_autenticacion_mvp`.verificaciones_email TO 'bm_auth_registro'@'127.0.0.1';
-GRANT INSERT (usuario_id, verificacion_id, solicitado_en)
-  ON `basicmarket_autenticacion_mvp`.envios_verificacion TO 'bm_auth_registro'@'127.0.0.1';
+-- La etapa 4.2 no crea códigos ni envía correo. Si se implementa verificación
+-- futura, revisar y conceder por separado los INSERT mínimos sobre las tablas
+-- de verificación; no se incluyen aquí para no ampliar privilegios sin uso.
 GRANT INSERT (actor_usuario_id, sujeto_usuario_id, accion, resultado, motivo, correlacion_id, ocurrido_en)
   ON `basicmarket_autenticacion_mvp`.auditoria_autenticacion TO 'bm_auth_registro'@'127.0.0.1';
 

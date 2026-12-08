@@ -1,7 +1,7 @@
 'use strict';
 
 // El adaptador es un puerto transaccional interno, no una frontera de autenticación.
-// No existe composición automática ni frontera HTTP.
+// La frontera HTTP y su autenticación se componen por separado.
 const { createHash } = require('node:crypto');
 
 function error(code) { const e = new Error(code); e.code = code; return e; }
@@ -21,35 +21,51 @@ function normalize(input) {
   const motivo = text(input.motivo, 500);
   if (!['tarjeta', 'transferencia', 'efectivo'].includes(input.metodo)) throw error('INVALIDO');
   const ids = new Set();
+  const conPrecio = input.items.some((item) => item && Object.hasOwn(item, 'precioCentavosEsperado'));
   const items = input.items.map((item) => {
     const productoId = productId(item && item.productoId);
     if (ids.has(productoId) || !Number.isSafeInteger(item.cantidad) || item.cantidad < 1 || item.cantidad > 2147483647) throw error('INVALIDO');
     ids.add(productoId);
-    return { productoId, cantidad: item.cantidad };
+    if (conPrecio && (typeof item.precioCentavosEsperado !== 'string' || !/^(0|[1-9]\d{0,11})$/.test(item.precioCentavosEsperado))) throw error('INVALIDO');
+    return conPrecio ? { productoId, cantidad: item.cantidad, precioCentavosEsperado: item.precioCentavosEsperado } : { productoId, cantidad: item.cantidad };
   }).sort((a, b) => BigInt(a.productoId) < BigInt(b.productoId) ? -1 : 1);
   return { id, actorId, motivo, metodo: input.metodo, items };
 }
 function digest(data) { return createHash('sha256').update(JSON.stringify(data)).digest('hex'); }
 
-function createReservas(store) {
+function createReservas(store, { rechazoTerminalCandidato = false } = {}) {
   if (!store || typeof store.transaction !== 'function' || typeof store.get !== 'function') throw error('NO_DISPONIBLE');
+  if (typeof rechazoTerminalCandidato !== 'boolean') throw error('NO_DISPONIBLE');
   async function crear(input) {
     const data = normalize(input);
     const hash = digest(data);
-    return store.transaction(async (tx) => {
+    const outcome = await store.transaction(async (tx) => {
       // claim serializa también la creación simultánea de una clave inexistente.
       const previous = await tx.claim(data.id, hash);
       if (previous) {
         if (previous.hash !== hash) throw error('CONFLICTO');
+        // Un rechazo confirmado conserva la clave incluso al desactivar el
+        // candidato. Nunca tratar un resultado malformado como terminal.
+        if (previous.result && previous.result.tipo === 'rechazo_rf03_candidato') {
+          if (!['STOCK_O_PRODUCTO', 'PRECIO'].includes(previous.result.codigo) || Object.keys(previous.result).length !== 2) throw error('INTEGRIDAD');
+          return { rechazo: previous.result.codigo };
+        }
         // La huella del claim es inmutable, pero el estado de la reserva no lo es.
         const current = await tx.lockReservation(data.id);
         if (!current || !['reservada', 'confirmada', 'liberada', 'consumida'].includes(current.estado) || !current.result || current.result.estado !== current.estado || current.result.id !== data.id) throw error('INTEGRIDAD');
-        return current.result;
+        return { reserva: current.result };
       }
       const items = [];
       for (const item of data.items) {
         const row = await tx.lockProduct(item.productoId);
-        if (!row || row.activo !== true || !Number.isSafeInteger(row.disponible) || !Number.isSafeInteger(row.reservado) || row.disponible < item.cantidad || row.reservado < 0 || row.reservado + item.cantidad > 2147483647 || typeof row.precio !== 'string' || !/^\d{1,10}\.\d{2}$/.test(row.precio)) throw error('STOCK_O_PRODUCTO');
+        let rechazo = null;
+        if (!row || row.activo !== true || !Number.isSafeInteger(row.disponible) || !Number.isSafeInteger(row.reservado) || row.disponible < item.cantidad || row.reservado < 0 || row.reservado + item.cantidad > 2147483647 || typeof row.precio !== 'string' || !/^\d{1,10}\.\d{2}$/.test(row.precio)) rechazo = 'STOCK_O_PRODUCTO';
+        else if (Object.hasOwn(item, 'precioCentavosEsperado') && BigInt(row.precio.replace('.', '')) !== BigInt(item.precioCentavosEsperado)) rechazo = 'PRECIO';
+        if (rechazo) {
+          if (!rechazoTerminalCandidato) throw error(rechazo);
+          await tx.finishClaim(data.id, hash, { tipo: 'rechazo_rf03_candidato', codigo: rechazo });
+          return { rechazo };
+        }
         items.push({ ...item, precio: row.precio, disponible: row.disponible, reservado: row.reservado });
       }
       const minutes = { tarjeta: 15, transferencia: 1440, efectivo: 30 }[data.metodo];
@@ -57,8 +73,16 @@ function createReservas(store) {
       if (!result) throw error('NO_DISPONIBLE');
       for (const item of items) await tx.changeInventory(data, item, 'reservar');
       await tx.finishClaim(data.id, hash, result);
-      return result;
+      return { reserva: result };
     });
+    // Solo informar un rechazo definitivo después de confirmar el claim. Un
+    // commit incierto se propaga como tal y no autoriza liberar el marcador.
+    if (outcome.rechazo) {
+      const e = error(outcome.rechazo);
+      e.rechazoTerminal = true;
+      throw e;
+    }
+    return outcome.reserva;
   }
   async function cambiar(id, action, actorId, motivo) {
     text(id); if (Buffer.byteLength(id, 'utf8') > 128) throw error('INVALIDO'); productId(actorId); text(motivo, 500);

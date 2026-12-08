@@ -11,7 +11,7 @@ const { diagnostic } = require('../diagnostic');
 // Composición por inyección, no conectada a HTTP. El manager debe proporcionar
 // conexiones exclusivas UTC; una identidad de fábrica no demuestra ese contrato.
 function createTransactionalRuntime({ manager, attemptsKey, passwordVerifier, tokens, sessions,
-  canonicalizeIp, now = Date.now, randomBytes = crypto.randomBytes } = {}) {
+  canonicalizeIp, now = Date.now, randomBytes = crypto.randomBytes, permitirClienteNoVerificado = false } = {}) {
   if (!manager || typeof manager.run !== 'function' || !isSessionAccessToken(tokens) ||
       !sessions || typeof sessions.revokeSession !== 'function' || typeof now !== 'function') {
     throw new Error('Composición no disponible');
@@ -19,9 +19,9 @@ function createTransactionalRuntime({ manager, attemptsKey, passwordVerifier, to
   const attempts = createTransactionalAttempts({
     versions: [{ version: 1, key: attemptsKey }], requiredVersions: [1], writeVersion: 1, canonicalizeIp
   });
-  const verifiedSession = createVerifiedSessionTransaction({ attempts });
-  const login = createTransactionalLogin({ manager, attempts, verifiedSession, passwordVerifier, randomBytes });
-  const rotation = createTransactionalRotation({ manager, randomBytes });
+  const verifiedSession = createVerifiedSessionTransaction({ attempts, permitirClienteNoVerificado });
+  const login = createTransactionalLogin({ manager, attempts, verifiedSession, passwordVerifier, randomBytes, permitirClienteNoVerificado });
+  const rotation = createTransactionalRotation({ manager, randomBytes, permitirClienteNoVerificado });
 
   return Object.freeze({
     rotation,

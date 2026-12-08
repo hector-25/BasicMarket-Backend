@@ -4,6 +4,7 @@
 // Su caller confiable debe haber ejecutado bcrypt fuera de la transacción y
 // propagar toda excepción para forzar rollback. No es un flujo de login completo.
 const GENERIC = 'Autenticación no disponible';
+const { correoAdmisible } = require('../services/verification-policy');
 const SQL = Object.freeze({
   utcNow: `SELECT UTC_TIMESTAMP(6) AS ahora_utc`,
   lockUser: `SELECT u.id, u.correo_normalizado, u.habilitado, u.correo_verificado_en,
@@ -19,7 +20,7 @@ const SQL = Object.freeze({
 });
 const MAX_MS = 8 * 60 * 60 * 1000;
 
-function createVerifiedSessionTransaction({ attempts } = {}) {
+function createVerifiedSessionTransaction({ attempts, permitirClienteNoVerificado = false } = {}) {
   if (!attempts || typeof attempts.confirm !== 'function') throw new Error(GENERIC);
   function fail() { throw new Error(GENERIC); }
   function date(value) {
@@ -64,7 +65,7 @@ function createVerifiedSessionTransaction({ attempts } = {}) {
         if (String(user.id) !== String(snapshot.id) || user.correo_normalizado !== snapshot.correo ||
             (user.habilitado !== 1 && user.habilitado !== true) ||
             !['administrador', 'cajero', 'cliente', 'repartidor'].includes(user.rol) || user.rol !== snapshot.rol ||
-            date(user.correo_verificado_en) > at || credential.hash_bcrypt !== snapshot.hash ||
+            !correoAdmisible(user.rol, user.correo_verificado_en, at, permitirClienteNoVerificado) || credential.hash_bcrypt !== snapshot.hash ||
             date(credential.cambiado_en) !== changedAt || changedAt > at ||
             at >= reservationExpiry || end <= at || end - at > MAX_MS) fail();
         const created = new Date(at);

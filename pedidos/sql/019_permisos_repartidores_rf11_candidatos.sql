@@ -1,0 +1,5 @@
+-- NO EJECUTAR SIN REVISIÓN Y AUTORIZACIÓN. Cuenta existente exclusiva de Pedidos.
+-- GRANT UPDATE (repartidor_id) ON basicmarket_pedidos_mvp.pedidos TO 'bm_pedidos_app'@'127.0.0.1';
+-- GRANT SELECT, INSERT ON basicmarket_pedidos_mvp.asignaciones_repartidor TO 'bm_pedidos_app'@'127.0.0.1';
+-- No se concede acceso a la base de Autenticación: el rol se valida por la
+-- puerta interna del Gateway.

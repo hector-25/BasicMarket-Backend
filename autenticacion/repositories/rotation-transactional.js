@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { confirmPostcommit } = require('./postcommit-validity');
 const { createCommitReconciliation } = require('./commit-reconciliation');
+const { correoAdmisible } = require('../services/verification-policy');
 const SQL = Object.freeze({
   utcNow: `SELECT UTC_TIMESTAMP(6) AS ahora_utc`,
   locate: `SELECT r.sesion_id, s.usuario_id FROM renovaciones_sesion r
@@ -28,7 +29,7 @@ const instances = new WeakSet();
 function isTransactionalRotation(value) {
   return value !== null && typeof value === 'object' && instances.has(value);
 }
-function createTransactionalRotation({ manager, now, randomBytes } = {}) {
+function createTransactionalRotation({ manager, now, randomBytes, permitirClienteNoVerificado = false } = {}) {
   if (!manager || typeof manager.run !== 'function' || typeof randomBytes !== 'function') bad();
   const reconciliation = createCommitReconciliation({ manager });
   function random(n) {
@@ -85,7 +86,7 @@ function createTransactionalRotation({ manager, now, randomBytes } = {}) {
             session.revocada_en === null && sessionExpiry > at.getTime() &&
             renewalExpiry > at.getTime() && renewalExpiry <= sessionExpiry && issued <= at.getTime() &&
             (user.habilitado === 1 || user.habilitado === true) &&
-            user.correo_verificado_en instanceof Date && date(user.correo_verificado_en) <= at.getTime() &&
+            correoAdmisible(user.rol, user.correo_verificado_en, at.getTime(), permitirClienteNoVerificado) &&
             ['administrador', 'cajero', 'cliente', 'repartidor'].includes(user.rol);
           if (!valid) {
             const sessionUpdate = await query(tx, SQL.revokeSession, [at, found.sesion_id]);

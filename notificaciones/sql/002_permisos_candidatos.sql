@@ -1,0 +1,5 @@
+-- NO EJECUTAR SIN REVISIÓN Y AUTORIZACIÓN. Cuenta existente exclusiva de
+-- Notificaciones; no se crea ninguna cuenta aquí.
+-- GRANT SELECT, INSERT ON basicmarket_notificaciones_mvp.notificaciones TO 'bm_notificaciones_app'@'127.0.0.1';
+-- GRANT UPDATE (estado,actualizada_en) ON basicmarket_notificaciones_mvp.notificaciones TO 'bm_notificaciones_app'@'127.0.0.1';
+-- No se concede acceso a bases de otros microservicios ni privilegios globales.

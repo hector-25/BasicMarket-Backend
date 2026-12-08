@@ -13,7 +13,7 @@ const base = Date.parse('2026-01-01T00:00:00Z');
 let hash;
 beforeAll(async () => { hash = await bcrypt.hash('clave sintética', 4); });
 
-function setup() {
+function setup(permitirClienteNoVerificado = false) {
   let millis = base;
   let sequence = 0;
   const now = jest.fn(() => new Date(base + 365 * 24 * 60 * 60 * 1000));
@@ -24,7 +24,7 @@ function setup() {
   const calls = [];
   const attempts = createTransactionalAttempts({ versions: [{ version: 1, key: Buffer.alloc(32, 7) }],
     requiredVersions: [1], writeVersion: 1, now, canonicalizeIp: (ip) => ip });
-  const verifiedSession = createVerifiedSessionTransaction({ attempts, now });
+  const verifiedSession = createVerifiedSessionTransaction({ attempts, now, permitirClienteNoVerificado });
   const execute = jest.fn(async (sql, args) => {
     calls.push(sql);
     if (sql === A.utcNow || sql === S.utcNow) return [[{ ahora_utc: (state.badPostClock && state.commitNumber >= 3) || (state.badLookupClock && state.commitNumber === 1) ? null : new Date(millis) }]];
@@ -61,7 +61,7 @@ function setup() {
   const manager = createTransactionManager({ provider, timeoutMs: 1000 });
   const passwordVerifier = createPasswordVerifier({ dummyHash: hash });
   const verify = jest.spyOn(passwordVerifier, 'verify');
-  const login = createTransactionalLogin({ manager, attempts, verifiedSession, passwordVerifier, now,
+  const login = createTransactionalLogin({ manager, attempts, verifiedSession, passwordVerifier, now, permitirClienteNoVerificado,
     randomBytes: (n) => Buffer.alloc(n, ++sequence) });
   return { login, state, user, calls, leases, verify, execute, now };
 }
@@ -79,6 +79,13 @@ test('cliente sin correo verificado no obtiene sesión', async () => {
   const f = setup(); f.user.rol = 'cliente'; f.user.correo_verificado_en = null;
   expect((await f.login(body, context)).status).toBe(401);
   expect(f.calls).not.toContain(S.insertSession);
+});
+
+test('con candidato activo solo el cliente no verificado inicia sesión', async () => {
+  const f = setup(true); f.user.rol = 'cliente'; f.user.correo_verificado_en = null;
+  expect((await f.login(body, context)).status).toBe(200);
+  const staff = setup(true); staff.user.rol = 'cajero'; staff.user.correo_verificado_en = null;
+  expect((await staff.login(body, context)).status).toBe(401);
 });
 
 test('bcrypt real: reserva, revalida y confirma sesión y renovación en la misma transacción', async () => {

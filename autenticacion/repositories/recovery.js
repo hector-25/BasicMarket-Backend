@@ -4,8 +4,10 @@ const crypto = require('crypto');
 
 const GENERIC = 'Recuperación no disponible';
 const MAX_ATTEMPTS = 5;
-const RESEND_WINDOW_MS = 15 * 60 * 1000;
-const MAX_RESENDS = 3;
+// Un envío cada 60 s y como máximo cinco por hora, contando el inicial.
+const RESEND_COOLDOWN_MS = 60 * 1000;
+const SEND_WINDOW_MS = 60 * 60 * 1000;
+const MAX_SENDS = 5;
 const HEX16 = /^[0-9a-f]{32}$/;
 
 function sameHash(stored, provided) {
@@ -47,17 +49,26 @@ function createRecoveryRepository({ getConnection, now = () => new Date() } = {}
 
       return withTransaction(async (connection) => {
         const [users] = await connection.execute(
-          'SELECT id, correo_verificado_en, habilitado FROM usuarios WHERE correo_normalizado = ? FOR UPDATE', [correo]);
+          `SELECT u.id, u.correo_verificado_en, u.habilitado
+ FROM usuarios u
+ JOIN roles ro ON ro.id = u.rol_id
+ WHERE u.correo_normalizado = ?
+ AND ro.codigo = 'cliente'
+ FOR UPDATE OF u FOR SHARE OF ro`, [correo]);
         if (!Array.isArray(users) || users.length !== 1) return { sent: false };
         const user = users[0];
         if (user.habilitado !== 1 || user.correo_verificado_en === null) return { sent: false };
 
         const at = now();
-        const since = new Date(at.getTime() - RESEND_WINDOW_MS);
+        const since = new Date(at.getTime() - SEND_WINDOW_MS);
+        // El bloqueo de la fila del usuario serializa las solicitudes
+        // simultáneas: dos peticiones concurrentes no pueden superar el límite.
         const [recent] = await connection.execute(
-          'SELECT COUNT(*) AS total FROM envios_recuperacion WHERE usuario_id = ? AND solicitado_en > ?',
+          'SELECT COUNT(*) AS total, MAX(solicitado_en) AS ultimo FROM envios_recuperacion WHERE usuario_id = ? AND solicitado_en > ?',
           [user.id, since]);
-        if (Number(recent[0].total) >= MAX_RESENDS) return { sent: false };
+        if (Number(recent[0].total) >= MAX_SENDS) return { sent: false };
+        const ultimo = recent[0].ultimo;
+        if (ultimo instanceof Date && at.getTime() - ultimo.getTime() < RESEND_COOLDOWN_MS) return { sent: false };
 
         await connection.execute(
           `UPDATE recuperaciones_contrasena SET invalidado_en = ?
@@ -91,9 +102,17 @@ function createRecoveryRepository({ getConnection, now = () => new Date() } = {}
       return withTransaction(async (connection) => {
         const [rows] = await connection.execute(
           `SELECT r.id, r.usuario_id, r.secreto_hmac, r.intentos_fallidos, r.expira_en
-           FROM recuperaciones_contrasena r JOIN usuarios u ON u.id = r.usuario_id
-           WHERE u.correo_normalizado = ? AND r.consumido_en IS NULL AND r.invalidado_en IS NULL
-           ORDER BY r.id DESC LIMIT 1 FOR UPDATE`, [correo]);
+           FROM recuperaciones_contrasena r
+JOIN usuarios u ON u.id = r.usuario_id
+JOIN roles ro ON ro.id = u.rol_id
+WHERE u.correo_normalizado = ?
+  AND u.habilitado = 1
+  AND u.correo_verificado_en IS NOT NULL
+  AND ro.codigo = 'cliente'
+  AND r.consumido_en IS NULL
+  AND r.invalidado_en IS NULL
+ORDER BY r.creado_en DESC, r.id DESC
+LIMIT 1 FOR UPDATE OF r, u FOR SHARE OF ro`, [correo]);
         if (!Array.isArray(rows) || rows.length !== 1) return { ok: false };
         const row = rows[0];
         const at = now();
@@ -106,16 +125,24 @@ function createRecoveryRepository({ getConnection, now = () => new Date() } = {}
           return { ok: false };
         }
 
+        const [consumed] = await connection.execute(
+          'UPDATE recuperaciones_contrasena SET consumido_en = ? WHERE id = ? AND consumido_en IS NULL',
+          [at, row.id]);
+        // Un código es de un solo uso: si otro proceso lo consumió primero, no se
+        // cambia la contraseña ni se revocan sesiones.
+        if (Number(consumed.affectedRows) !== 1) return { ok: false };
+
         await connection.execute(
           'UPDATE credenciales SET hash_bcrypt = ?, cambiado_en = ? WHERE usuario_id = ?',
           [hashNuevo, at, row.usuario_id]);
-        await connection.execute(
-          'UPDATE recuperaciones_contrasena SET consumido_en = ? WHERE id = ? AND consumido_en IS NULL',
-          [at, row.id]);
         // Cambio de contraseña revoca todas las sesiones y renovaciones vigentes.
-        await connection.execute(
-          'UPDATE sesiones SET revocada_en = ? WHERE usuario_id = ? AND revocada_en IS NULL',
-          [at, row.usuario_id]);
+        const [updated] = await connection.execute(
+  'UPDATE credenciales SET hash_bcrypt = ?, cambiado_en = ? WHERE usuario_id = ?',
+  [hashNuevo, at, row.usuario_id]);
+
+if (Number(updated.affectedRows) !== 1) {
+  throw new Error(GENERIC);
+};
         await connection.execute(
           `UPDATE renovaciones_sesion r JOIN sesiones s ON s.id = r.sesion_id
            SET r.revocada_en = ? WHERE s.usuario_id = ? AND r.revocada_en IS NULL`,
@@ -126,6 +153,20 @@ function createRecoveryRepository({ getConnection, now = () => new Date() } = {}
            VALUES (NULL, ?, 'recuperacion_confirmada', 'exito', NULL, ?, ?)`,
           [row.usuario_id, correlationId ? Buffer.from(correlationId, 'hex') : null, at]);
         return { ok: true, usuarioId: String(row.usuario_id) };
+      });
+    },
+
+    // Si el envío del correo falla, el código recién creado se invalida para que
+    // no quede utilizable. El envío permanece contado: el fallo no amplía el
+    // límite de reenvíos.
+    async invalidar({ id } = {}) {
+      if (typeof id !== 'string' || !HEX16.test(id)) return { ok: false };
+      return withTransaction(async (connection) => {
+        const [result] = await connection.execute(
+          `UPDATE recuperaciones_contrasena SET invalidado_en = ?
+           WHERE id = ? AND consumido_en IS NULL AND invalidado_en IS NULL`,
+          [now(), Buffer.from(id, 'hex')]);
+        return { ok: Number(result.affectedRows) === 1 };
       });
     }
   };

@@ -15,6 +15,7 @@ const STATUS = Object.freeze({
   INVALIDO: 400,
   CONFLICTO: 409,
   STOCK_O_PRODUCTO: 409,
+  PRECIO: 409,
   NO_EXISTE: 404,
   TRANSICION: 409,
   VENCIDA: 409,
@@ -24,23 +25,27 @@ const STATUS = Object.freeze({
 const CODE = Object.freeze({
   CONFLICTO: 'CONFLICTO',
   STOCK_O_PRODUCTO: 'STOCK',
+  PRECIO: 'PRECIO',
   NO_EXISTE: 'NO_EXISTE',
   TRANSICION: 'TRANSICION',
   VENCIDA: 'VENCIDA',
   INVALIDO: 'INVALIDO'
 });
 
-function respond(res, promise, ok) {
+function respond(res, promise, ok, terminalId = null) {
   return promise.then((value) => res.status(ok).json({ reserva: value })).catch((error) => {
     const code = error && error.code;
     if (code === 'COMMIT_INCIERTO') return res.status(503).json({ error: 'Resultado incierto', incierto: true });
+    if (terminalId && error && error.rechazoTerminal === true && ['STOCK_O_PRODUCTO', 'PRECIO'].includes(code)) {
+      return res.status(409).json({ codigo: 'RECHAZO_RESERVA_TERMINAL', reservaId: terminalId, motivo: code === 'PRECIO' ? 'PRECIO' : 'STOCK' });
+    }
     const status = STATUS[code] || 503;
     const body = { error: status === 503 ? 'Servicio no disponible' : 'Operación rechazada', codigo: CODE[code] || 'NO_DISPONIBLE' };
     return res.status(status).json(body);
   });
 }
 
-function createReservationsRouter({ reservas, serviceAuth, limpieza = null, guardiaCobro = null } = {}) {
+function createReservationsRouter({ reservas, reservasTerminal = null, serviceAuth, limpieza = null, guardiaCobro = null } = {}) {
   if (typeof serviceAuth !== 'object' || typeof serviceAuth.middleware !== 'function') throw new Error('Configuración interna inválida');
   const router = express.Router();
   router.use(serviceAuth.middleware);
@@ -55,16 +60,21 @@ function createReservationsRouter({ reservas, serviceAuth, limpieza = null, guar
 
   router.post('/reservas', (req, res) => {
     if (!reservas) return unavailable(res);
+    const modo = req.get('x-rf03-rechazo-terminal');
+    if (modo !== undefined && modo !== '1') return unavailable(res);
+    if (modo === '1' && !reservasTerminal) return unavailable(res);
     const b = req.body;
     if (!exact(b, ['id', 'actorId', 'motivo', 'metodo', 'items']) || !UUID.test(b.id) ||
         typeof b.actorId !== 'string' || !ID.test(b.actorId) || !text(b.motivo, 500) ||
         b.metodo !== 'efectivo' || !Array.isArray(b.items) || b.items.length < 1 || b.items.length > 100 ||
-        b.items.some((item) => !exact(item, ['productoId', 'cantidad']) ||
+        b.items.some((item) => !(exact(item, ['productoId', 'cantidad']) || exact(item, ['productoId', 'cantidad', 'precioCentavosEsperado'])) ||
           typeof item.productoId !== 'string' || !ID.test(item.productoId) ||
-          !Number.isSafeInteger(item.cantidad) || item.cantidad < 1 || item.cantidad > 2147483647)) {
+          !Number.isSafeInteger(item.cantidad) || item.cantidad < 1 || item.cantidad > 2147483647 ||
+          (Object.hasOwn(item, 'precioCentavosEsperado') && (typeof item.precioCentavosEsperado !== 'string' || !/^(0|[1-9]\d{0,11})$/.test(item.precioCentavosEsperado)))) ||
+        (b.items.some((item) => Object.hasOwn(item, 'precioCentavosEsperado')) && b.items.some((item) => !Object.hasOwn(item, 'precioCentavosEsperado')))) {
       return res.status(400).json({ error: 'Datos inválidos', codigo: 'INVALIDO' });
     }
-    return respond(res, reservas.crear(b), 200);
+    return respond(res, (modo === '1' ? reservasTerminal : reservas).crear(b), 200, modo === '1' ? b.id : null);
   });
 
   router.get('/reservas/:id', (req, res) => {

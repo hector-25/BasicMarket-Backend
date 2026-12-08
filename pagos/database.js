@@ -1,7 +1,7 @@
 'use strict';
 const { readPort } = require('../config/port');
 function createPagosPool(env, createPool) {
-  if (!env || typeof createPool !== 'function' || env.NODE_ENV !== 'development' || (env.PAGOS_EFECTIVO_CANDIDATO !== 'true' && env.PAGOS_CONFIGURACION_BANCARIA_ENABLED !== 'true' && env.PAGOS_RESUMEN_ENABLED !== 'true') || env.PAGOS_DB_HOST !== '127.0.0.1') return null;
+  if (!env || typeof createPool !== 'function' || env.NODE_ENV !== 'development' || (env.PAGOS_EFECTIVO_CANDIDATO !== 'true' && env.PAGOS_CONFIGURACION_BANCARIA_ENABLED !== 'true' && env.PAGOS_RESUMEN_ENABLED !== 'true' && env.PAGOS_PRESENCIAL_CANDIDATO !== 'true' && env.REPORTES_ENABLED !== 'true') || env.PAGOS_DB_HOST !== '127.0.0.1') return null;
   const user = env.PAGOS_DB_USER;
   if (typeof user !== 'string' || !/^[A-Za-z0-9_]{1,32}$/.test(user) || user.toLowerCase() === 'root' ||
       typeof env.PAGOS_DB_PASSWORD !== 'string' || !env.PAGOS_DB_PASSWORD.trim()) return null;

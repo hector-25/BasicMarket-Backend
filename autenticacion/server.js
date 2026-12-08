@@ -6,6 +6,7 @@ const { createMysqlAuthRuntime } = require('./mysql-runtime');
 const { localModeEnabled, localClientIp, canonicalizeLocalIp } = require('./http/local-loopback');
 const { createAuthorization } = require('../catalogo/authorization');
 const { readOrigins } = require('../config/origins');
+const { createServiceAuth } = require('../interno/servicio');
 
 const port = readPort(process.env, 'AUTH_PORT', 4001);
 // Solo el modo local expresamente habilitado puede componer el runtime real.
@@ -18,8 +19,18 @@ if (localModeEnabled(process.env)) {
 } else {
   console.warn('[Auth RF-01] runtime deshabilitado: verifica modo de desarrollo e interruptores locales.');
 }
+const interno = (() => {
+  if (!runtime || !runtime.repartidoresInterno) return null;
+  try {
+    return {
+      serviceAuth: createServiceAuth({ key: process.env.INTERNAL_SERVICE_KEY, service: 'pedidos' }),
+      repartidores: runtime.repartidoresInterno
+    };
+  } catch (_) { return null; }
+})();
 const app = createApp(undefined, runtime, runtime ? localClientIp : undefined,
-  createAuthorization({ gatewayPort: readPort(process.env, 'GATEWAY_PORT', 4000), origins: readOrigins(process.env) }));
+  createAuthorization({ gatewayPort: readPort(process.env, 'GATEWAY_PORT', 4000), origins: readOrigins(process.env) }),
+  interno);
 
 const server = app.listen(port, '127.0.0.1', () => console.log(`Autenticación escuchando en 127.0.0.1:${port}`));
 let stopping = false;

@@ -13,6 +13,10 @@ function setup(options = {}) {
     execute: jest.fn(async (sql, args) => {
       if (sql.startsWith('SELECT id,solicitud_hash')) return [options.existing || []];
       if (sql.startsWith('SELECT cliente_id FROM carritos')) return [[{ cliente_id: '9' }]];
+      if (sql.startsWith('SELECT pedido_id pedidoId FROM rf03_compra_carrito_activa')) {
+        if (options.sinEsquema) throw Object.assign(new Error('tabla ausente'), { code: 'ER_NO_SUCH_TABLE' });
+        return [options.activa ? [{ pedidoId: options.activa }] : []];
+      }
       if (sql.startsWith('SELECT CAST(producto_id')) return [[{ productoId: '1', cantidad: 3 }]];
       if (sql.startsWith('SELECT CAST(tarifa')) return [[{ tarifa: '150' }]];
       if (sql.startsWith('SELECT CAST(id AS CHAR)')) return [options.coupon ? [options.coupon] : []];
@@ -23,7 +27,7 @@ function setup(options = {}) {
   const catalog = jest.fn(async () => ({ id: '1', nombre: 'Arroz', precio: '0.10', stockDisponible: 3, activo: true }));
   let seq = 0;
   const pool = { getConnection: async () => conn, execute: conn.execute };
-  const core = createOrderCore({ pool, catalog,
+  const core = createOrderCore({ pool, catalog, bloqueoCarrito: options.bloqueoCarrito !== false,
     uuid: () => [order, reservation][seq++ % 2] });
   return { core, conn, writes, catalog };
 }
@@ -35,7 +39,21 @@ test('prepara snapshots y auditoría con centavos exactos en una transacción', 
   expect(f.writes.find((v) => v.sql.startsWith('INSERT INTO pedidos')).args.slice(-4)).toEqual(['30','0','150','180']);
   expect(f.writes.some((v) => v.sql.startsWith('INSERT INTO pedido_items') && v.args[4] === '10')).toBe(true);
   expect(f.writes.some((v) => v.sql.startsWith('INSERT INTO intentos_reserva'))).toBe(true);
+  expect(f.writes.some((v) => v.sql.startsWith('INSERT INTO rf03_compra_carrito_activa') && v.args[1] === order)).toBe(true);
   expect(f.writes.some((v) => v.sql.startsWith('INSERT INTO historial_pedido'))).toBe(true);
+});
+test('preparación con otra compra activa o sin esquema no crea pedidos', async () => {
+  for (const [opts, code] of [[{ activa: order }, 'CONFLICTO'], [{ sinEsquema: true }, 'ER_NO_SUCH_TABLE']]) {
+    const f = setup(opts);
+    await expect(f.core.prepare(actor, input)).rejects.toMatchObject({ code });
+    expect(f.conn.rollback).toHaveBeenCalled();
+    expect(f.writes.some((v) => v.sql.startsWith('INSERT INTO pedidos'))).toBe(false);
+  }
+});
+test('modo legado prepara sin consultar ni insertar en tabla candidata', async () => {
+  const f = setup({ bloqueoCarrito: false, sinEsquema: true });
+  await expect(f.core.prepare(actor, input)).resolves.toMatchObject({ repetido: false });
+  expect(f.conn.execute.mock.calls.some(([sql]) => sql.includes('rf03_compra_carrito_activa'))).toBe(false);
 });
 test('cupón válido se registra y descuento redondea medio centavo hacia arriba', async () => {
   const coupon = { id: '7', porcentaje: 100, activo: 1, vigente: 1 };
@@ -118,6 +136,7 @@ test('carrito cambiado durante consulta de catálogo no se persiste', async () =
     if (sql.startsWith('SELECT id,solicitud_hash') || sql.startsWith('SELECT pedido_id FROM cupon_usos')) return [[]];
     if (sql.startsWith('SELECT CAST(producto_id')) return [[{ productoId: '1', cantidad: ++reads === 1 ? 3 : 2 }]];
     if (sql.startsWith('SELECT cliente_id FROM carritos')) return [[{ cliente_id: '9' }]];
+    if (sql.startsWith('SELECT pedido_id pedidoId FROM rf03_compra_carrito_activa')) return [[]];
     return [{ affectedRows: 1 }];
   });
   await expect(f.core.prepare(actor, input)).rejects.toMatchObject({ code: 'CARRITO_CAMBIADO' });
@@ -135,6 +154,7 @@ test('medio centavo se redondea hacia arriba con enteros exactos', async () => {
     if (sql.startsWith('SELECT CAST(id AS CHAR)')) return [[{ id: '7', porcentaje: 5, activo: 1, vigente: '1' }]];
     if (sql.startsWith('SELECT id,solicitud_hash') || sql.startsWith('SELECT pedido_id FROM cupon_usos')) return [[]];
     if (sql.startsWith('SELECT cliente_id FROM carritos')) return [[{ cliente_id: '9' }]];
+    if (sql.startsWith('SELECT pedido_id pedidoId FROM rf03_compra_carrito_activa')) return [[]];
     return [{ affectedRows: 1 }];
   });
   await f.core.prepare(actor, { ...input, modalidad: 'retiro', direccion: null, cupon: 'PROMO' });

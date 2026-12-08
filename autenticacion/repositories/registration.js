@@ -18,25 +18,68 @@ function createRegistrationRepository({ getConnection, now = () => new Date() } 
 
   async function withTransaction(work) {
     let connection;
+    let phase = 'acquire';
     try {
       connection = await getConnection();
+      phase = 'begin';
       await connection.beginTransaction();
+      phase = 'work';
       const result = await work(connection);
+      phase = 'commit';
       await connection.commit();
-      connection.release();
+      phase = 'committed';
+      try { connection.release(); } catch (_) { try { connection.destroy(); } catch (_) { /* sin detalle */ } }
       connection = null;
       return result;
     } catch (error) {
       if (connection) {
-        try { await connection.rollback(); } catch (_) { /* sin detalle */ }
+        if (phase === 'work') { try { await connection.rollback(); } catch (_) { /* sin detalle */ } }
         try { connection.destroy(); } catch (_) { /* sin detalle */ }
       }
-      if (error instanceof DuplicateEmailError) throw error;
+      if (phase === 'work' && error instanceof DuplicateEmailError) throw error;
       throw new Error(GENERIC);
     }
   }
 
   return {
+    // Candidato RF-01: no crea códigos ni requiere adaptador de correo.
+    // La ruta pública permanece cerrada hasta contar con límite independiente
+    // y una frontera de identidad de red confiable.
+    async createUnverifiedClient({ nombre, apellido, correo, telefono, hash, correlationId } = {}) {
+      const nombreOk = text(nombre, 100);
+      const apellidoOk = text(apellido, 100);
+      const telefonoOk = text(telefono, 32);
+      if (!nombreOk || !apellidoOk || !telefonoOk || typeof correo !== 'string' ||
+          correo !== correo.trim().toLowerCase() || correo.length > 254 || !EMAIL.test(correo) ||
+          typeof hash !== 'string' || !/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(hash) ||
+          typeof correlationId !== 'string' || !/^[0-9a-f]{32}$/.test(correlationId)) throw new Error(GENERIC);
+      return withTransaction(async (connection) => {
+        const [roles] = await connection.execute('SELECT id FROM roles WHERE codigo = ?', ['cliente']);
+        if (!Array.isArray(roles) || roles.length !== 1) throw new Error(GENERIC);
+        const at = now();
+        let user;
+        try {
+          [user] = await connection.execute(
+            `INSERT INTO usuarios (rol_id, nombre, apellido, correo_normalizado, telefono,
+               correo_verificado_en, habilitado, creado_en, actualizado_en)
+             VALUES (?, ?, ?, ?, ?, NULL, TRUE, ?, ?)`,
+            [roles[0].id, nombreOk, apellidoOk, correo, telefonoOk, at, at]);
+        } catch (error) {
+          if (error && error.code === 'ER_DUP_ENTRY') throw new DuplicateEmailError();
+          throw error;
+        }
+        const usuarioId = String(user.insertId);
+        if (!USER_ID.test(usuarioId)) throw new Error(GENERIC);
+        await connection.execute('INSERT INTO credenciales (usuario_id, hash_bcrypt, cambiado_en) VALUES (?, ?, ?)',
+          [usuarioId, hash, at]);
+        await connection.execute(
+          `INSERT INTO auditoria_autenticacion
+             (actor_usuario_id, sujeto_usuario_id, accion, resultado, motivo, correlacion_id, ocurrido_en)
+           VALUES (NULL, ?, 'registro_cliente', 'exito', NULL, ?, ?)`,
+          [usuarioId, Buffer.from(correlationId, 'hex'), at]);
+        return { usuarioId };
+      });
+    },
     async createClient({ nombre, apellido, correo, telefono, hash, codigoHmac, claveVersion, expiraEn, correlationId } = {}) {
       const nombreOk = text(nombre, 100);
       const apellidoOk = text(apellido, 100);
